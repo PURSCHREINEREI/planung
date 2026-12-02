@@ -104,7 +104,8 @@ function supabaseApi() {
       return { profil, aemtli, erledigt, rampe, bild, einstellung: Object.fromEntries(einst.map(e => [e.schluessel, e.wert])) };
     },
     async saveAemtli(a) {
-      const row = { wer: a.wer || null, was: a.was, wie: a.wie, wo: a.wo, bemerkung: a.bemerkung, serie: a.serie, start_datum: a.start_datum, end_datum: a.end_datum || null };
+      const liste = a.wer_liste || [];
+      const row = { wer_liste: liste, wer: liste[0] || null, was: a.was, wie: a.wie, wo: a.wo, bemerkung: a.bemerkung, serie: a.serie, start_datum: a.start_datum, end_datum: a.end_datum || null };
       return a.id ? ok(await sb.from('aemtli').update(row).eq('id', a.id).select().single())
                   : ok(await sb.from('aemtli').insert(row).select().single());
     },
@@ -209,7 +210,8 @@ function demoApi() {
     async loadAll() { db = store(KEY) || db; const { pw, files, ...rest } = db; return clone(rest); },
     async saveAemtli(a) {
       await delay();
-      const row = { wer: a.wer || null, was: a.was, wie: a.wie, wo: a.wo, bemerkung: a.bemerkung, serie: a.serie, start_datum: a.start_datum, end_datum: a.serie === 'einmalig' ? null : (a.end_datum || null) };
+      const liste = a.wer_liste || [];
+      const row = { wer_liste: liste, wer: liste[0] || null, was: a.was, wie: a.wie, wo: a.wo, bemerkung: a.bemerkung, serie: a.serie, start_datum: a.start_datum, end_datum: a.serie === 'einmalig' ? null : (a.end_datum || null) };
       if (row.end_datum && row.end_datum < row.start_datum) throw new Error('Das Enddatum liegt vor dem Startdatum.');
       let r;
       if (a.id) { r = db.aemtli.find(x => x.id === a.id); Object.assign(r, row); }
@@ -274,7 +276,7 @@ function demoApi() {
     async deleteUser(id) {
       needAdmin(); if (id === me().id) throw new Error('Das eigene Konto kann nicht gelöscht werden.');
       db.profil = db.profil.filter(p => p.id !== id);
-      db.aemtli.forEach(a => { if (a.wer === id) a.wer = null; }); db.rampe.forEach(r => { r.wer_liste = werListe(r).filter(x => x !== id); r.wer = r.wer_liste[0] || null; }); save();
+      db.aemtli.forEach(a => { a.wer_liste = werListe(a).filter(x => x !== id); a.wer = a.wer_liste[0] || null; }); db.rampe.forEach(r => { r.wer_liste = werListe(r).filter(x => x !== id); r.wer = r.wer_liste[0] || null; }); save();
     },
     async setFirmPassword(pw) { needAdmin(); if (!pw || pw.length < 6) throw new Error('Das Firmenpasswort braucht mindestens 6 Zeichen.'); db.pw.firm = pw; save(); },
     async setAdminPassword(id, pw) { needAdmin(); if (!pw || pw.length < 8) throw new Error('Mindestens 8 Zeichen.'); db.pw.admin[id] = pw; save(); },
@@ -308,7 +310,7 @@ function indexData() {
   doneMap = new Map(S.db.erledigt.map(e => [e.aemtli_id + '|' + e.datum, e]));
 }
 const personName = id => (id && profById.get(id)?.name) || '—';
-/** Rampe: Liste der zuständigen Personen (ältere Einträge haben nur "wer") */
+/** Ämtli/Rampe: Liste der zuständigen Personen (ältere Einträge haben nur "wer") */
 const werListe = r => (r.wer_liste && r.wer_liste.length ? r.wer_liste : (r.wer ? [r.wer] : [])).filter(Boolean);
 const werNamen = r => { const n = werListe(r).map(id => profById.get(id)?.name).filter(Boolean); return n.length ? n.join(', ') : 'niemand bestimmt'; };
 const assignable = () => S.db.profil.filter(p => p.aktiv && !p.ist_admin).sort((a, b) => a.name.localeCompare(b.name, 'de'));
@@ -391,7 +393,7 @@ function personFilter() {
   if (v === 'meine') S.aemtliFilter = S.me.id;                       // alte gespeicherte Werte
   else if (v === 'liste' || (v !== 'alle' && v !== 'none' && !profById.has(v))) S.aemtliFilter = 'alle';
   const f = S.aemtliFilter;
-  return f === 'alle' ? null : f === 'none' ? (a => !a.wer) : (a => a.wer === f);
+  return f === 'alle' ? null : f === 'none' ? (a => !werListe(a).length) : (a => werListe(a).includes(f));
 }
 function overdueAemtli(filterFn) { const t = today(); return aemtliItems(addDays(t, -60), addDays(t, -1), filterFn).filter(i => !i.done); }
 
@@ -564,8 +566,8 @@ function imageField(existing) {
 function field(label, input) { const l = el('label', 'fld'); l.append(el('span', null, label), input); return l; }
 function textInput(value, opts = {}) { const i = el('input'); i.type = opts.type || 'text'; i.value = value ?? ''; Object.assign(i, opts.props || {}); return i; }
 function textArea(value) { const t = el('textarea'); t.value = value ?? ''; t.rows = 3; return t; }
-/** Mehrfachauswahl Personen (Rampensitzung) */
-function werMulti(values) {
+/** Mehrfachauswahl Personen (Ämtli und Rampensitzung) */
+function werMulti(values, hint = 'Ohne Auswahl erscheint der Punkt unter „Neu“.') {
   const wrap = el('div', 'fld'); wrap.append(el('span', null, 'Wer (mehrere möglich)'));
   const box = el('div', 'chips'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Zuständige Personen');
   const people = [...assignable()];
@@ -574,7 +576,7 @@ function werMulti(values) {
     const l = el('label', 'chip'); const c = el('input'); c.type = 'checkbox'; c.value = p.id; c.checked = values.includes(p.id);
     l.append(c, el('span', null, p.name)); box.append(l); return c;
   });
-  wrap.append(box, el('p', 'hint', 'Ohne Auswahl erscheint der Punkt unter „Neu“.'));
+  wrap.append(box, el('p', 'hint', hint));
   return { node: wrap, value: () => inputs.filter(c => c.checked).map(c => c.value) };
 }
 function werSelect(value) {
@@ -668,7 +670,8 @@ function render() {
     if (b.dataset.tab === S.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     b.querySelector('.badge')?.remove();
   });
-  const late = new Set(overdueAemtli(a => a.wer === S.me.id).map(i => i.a.id)).size + aemtliItems(today(), today(), a => a.wer === S.me.id).filter(i => !i.done).length;
+  const mine = a => werListe(a).includes(S.me.id);
+  const late = new Set(overdueAemtli(mine).map(i => i.a.id)).size + aemtliItems(today(), today(), mine).filter(i => !i.done).length;
   if (late) { const b = document.querySelector('nav.tabs button[data-tab="aemtli"]'); b?.append(el('span', 'badge', String(late))); }
   const openR = S.db.rampe.filter(r => !r.erledigt_am && werListe(r).includes(S.me.id) && r.termin && pd(r.termin) <= today()).length;
   if (openR) { const b = document.querySelector('nav.tabs button[data-tab="rampe"]'); b?.append(el('span', 'badge', String(openR))); }
@@ -769,7 +772,7 @@ function aemtliCard(item, late) {
   const body = btn('body', null, () => aemtliDetail(a, d));
   body.append(el('span', 't', a.was));
   const m = el('span', 'm');
-  m.append(el('span', null, '👤 ' + personName(a.wer)));
+  m.append(el('span', werListe(a).length ? null : 'tag', '👤 ' + werNamen(a)));
   if (a.wo) m.append(el('span', null, '📍 ' + a.wo));
   m.append(el('span', late && !done ? 'bad' : null, relDay(d)));
   if (item.more) m.append(el('span', 'tag bad', `+${item.more} weitere Tage offen`));
@@ -791,7 +794,7 @@ function aemtliDetail(a, d) {
   openSheet(a.was, (s, close) => {
     const dl = el('dl');
     const add = (k, v) => { if (v == null || v === '') return; dl.append(el('dt', null, k), el('dd', null, v)); };
-    add('Wer', personName(a.wer)); add('Wie', a.wie); add('Wo', a.wo);
+    add('Wer', werNamen(a)); add('Wie', a.wie); add('Wo', a.wo);
     add('Wann', serieText(a));
     if (d) add('Termin', cap(dayFmt.format(d)) + ' ' + d.getFullYear());
     add('Bemerkung', a.bemerkung);
@@ -817,10 +820,10 @@ function aemtliDetail(a, d) {
 }
 
 function aemtliForm(a) {
-  const isNew = !a; a = a || { wer: S.me.ist_admin ? '' : S.me.id, was: '', wie: '', wo: '', bemerkung: '', serie: 'einmalig', start_datum: ymd(today()), end_datum: null };
+  const isNew = !a; a = a || { wer_liste: S.me.ist_admin ? [] : [S.me.id], was: '', wie: '', wo: '', bemerkung: '', serie: 'einmalig', start_datum: ymd(today()), end_datum: null };
   openSheet(isNew ? 'Neues Ämtli' : 'Ämtli bearbeiten', (s, close) => {
     const form = el('form', 'f');
-    const wer = werSelect(a.wer), was = textInput(a.was, { props: { required: true, placeholder: 'z.B. Absauganlage leeren' } });
+    const wer = werMulti(werListe(a), 'Ohne Auswahl gilt das Ämtli als „nicht zugeteilt“.'), was = textInput(a.was, { props: { required: true, placeholder: 'z.B. Absauganlage leeren' } });
     const wie = textArea(a.wie), wo = textInput(a.wo, { props: { placeholder: 'z.B. Maschinenraum' } });
     const serie = el('select'); Object.entries(SERIE).forEach(([k, v]) => serie.append(new Option(v, k))); serie.value = a.serie;
     const start = textInput(a.start_datum, { type: 'date', props: { required: true } });
@@ -836,7 +839,7 @@ function aemtliForm(a) {
     const err = el('div', 'err');
     const save = btn('btn primary', 'Speichern', null, 'submit');
     const bs = el('div', 'btns'); bs.append(btn('btn', 'Abbrechen', close), save);
-    form.append(field('Wer', wer), field('Was', was), field('Wie', wie), field('Wo', wo), field('Wann', serie), dates, field('Bemerkung', bem), pics.node, err, bs);
+    form.append(wer.node, field('Was', was), field('Wie', wie), field('Wo', wo), field('Wann', serie), dates, field('Bemerkung', bem), pics.node, err, bs);
     s.append(form);
     form.addEventListener('submit', async e => {
       e.preventDefault(); err.textContent = '';
@@ -845,7 +848,7 @@ function aemtliForm(a) {
       if (serie.value !== 'einmalig' && end.value && end.value < start.value) { err.textContent = 'Das Enddatum liegt vor dem Startdatum.'; return; }
       save.disabled = true; save.textContent = 'Speichern …';
       try {
-        const saved = await api.saveAemtli({ id: a.id, wer: wer.value, was: was.value.trim(), wie: wie.value.trim(), wo: wo.value.trim(), bemerkung: bem.value.trim(),
+        const saved = await api.saveAemtli({ id: a.id, wer_liste: wer.value(), was: was.value.trim(), wie: wie.value.trim(), wo: wo.value.trim(), bemerkung: bem.value.trim(),
           serie: serie.value, start_datum: start.value, end_datum: serie.value === 'einmalig' ? null : (end.value || null) });
         await pics.commit('aemtli', saved.id);
         await reload(); close(); render(); toast('Gespeichert');
@@ -965,7 +968,7 @@ function rowFilterPerson() {
 }
 function extrasOn(day) {
   const person = rowFilterPerson();
-  const fa = person ? (a => a.wer === person.id) : null;
+  const fa = person ? (a => werListe(a).includes(person.id)) : null;
   const ae = aemtliItems(day, day, fa);
   const ra = S.db.rampe.filter(r => r.termin && sameDay(pd(r.termin), day) && (!person || werListe(r).includes(person.id)));
   return { ae, ra };
@@ -1000,7 +1003,7 @@ function extraCard(kind, x, day) {
   b.style.setProperty('--c', isA ? 'var(--aemtli)' : 'var(--rampe)');
   b.append(el('span', 'bar'));
   const body = el('span', 'body'); body.append(el('span', 't', title));
-  const m = el('span', 'm'); m.append(el('span', 'tag ' + kind, isA ? 'Ämtli' : 'Rampe'), el('span', null, '👤 ' + (isA ? personName(x.a.wer) : werNamen(x))));
+  const m = el('span', 'm'); m.append(el('span', 'tag ' + kind, isA ? 'Ämtli' : 'Rampe'), el('span', null, '👤 ' + (isA ? werNamen(x.a) : werNamen(x))));
   if (done) m.append(el('span', null, '✓ ' + (isA ? x.done.erledigt_name : x.erledigt_name)));
   body.append(m); b.append(body); return b;
 }
@@ -1226,7 +1229,7 @@ function showReminder() {
   const key = 'pur-reminder-' + S.me.id;
   if (store(key) === ymd(today())) return;
   const items = aemtliItems(today(), today()).filter(i => !i.done)
-    .sort((x, y) => (y.a.wer === S.me.id) - (x.a.wer === S.me.id));
+    .sort((x, y) => werListe(y.a).includes(S.me.id) - werListe(x.a).includes(S.me.id));
   const rampe = S.db.rampe.filter(r => !r.erledigt_am && r.termin && r.termin === ymd(today()));
   if (!items.length && !rampe.length) return;
   openSheet('🔔 Heute fällig', (s, close) => {
@@ -1235,7 +1238,7 @@ function showReminder() {
     items.forEach(i => {
       const c = aemtliCard(i);
       c.querySelector('.check').onclick = async () => { await toggleAemtli(i); c.replaceWith(aemtliCard({ ...i, done: doneMap.get(i.a.id + '|' + ymd(i.d)) })); };
-      if (i.a.wer === S.me.id) c.querySelector('.t').append(el('span', 'tag aemtli', ' Meins'));
+      if (werListe(i.a).includes(S.me.id)) c.querySelector('.t').append(el('span', 'tag aemtli', ' Meins'));
       list.append(c);
     });
     rampe.forEach(r => {
