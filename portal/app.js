@@ -297,6 +297,7 @@ const S = {
   tab: store('pur-tab') || 'aemtli',
   aemtliFilter: store('pur-aemtli-filter') || 'alle',   // 'alle' | 'none' | Profil-ID
   aemtliView: 'offen',
+  rampeFilter: store('pur-rampe-filter') || 'alle',   // 'alle' | Profil-ID
   rampeView: 'offen',   // 'neu' | 'offen' | 'erledigt'
   cal: { view: store('pur-view') || 'week', cur: today(), row: store('pur-row') || 'all', back: null },
   planer: { status: 'idle', msg: '', rows: new Map(), cats: new Map(), appts: [], generated: '', hash: '' },
@@ -863,11 +864,23 @@ function aemtliForm(a) {
    ===================================================================================== */
 function renderRampe(main) {
   main.append(el('h2', 'title', 'Rampensitzung'));
+
+  // Person wählen (wie bei Ämtli und Kalender)
+  if (S.rampeFilter !== 'alle' && !assignable().some(p => p.id === S.rampeFilter)) S.rampeFilter = 'alle';
+  const tools = el('div', 'tools');
+  const sel = el('select'); sel.setAttribute('aria-label', 'Person filtern');
+  sel.append(new Option('Alle Personen', 'alle'));
+  assignable().forEach(p => sel.append(new Option(p.name + (p.id === S.me.id ? ' (ich)' : ''), p.id)));
+  sel.value = S.rampeFilter;
+  sel.addEventListener('change', () => { S.rampeFilter = sel.value; store('pur-rampe-filter', sel.value); render(); });
+  tools.append(sel); main.append(tools);
+  const pf = S.rampeFilter === 'alle' ? (() => true) : (r => werListe(r).includes(S.rampeFilter));
+
   const byTermin = (x, y) => (x.termin || '9999').localeCompare(y.termin || '9999') || x.erfasst_am.localeCompare(y.erfasst_am);
-  const offenAlle = S.db.rampe.filter(r => !r.erledigt_am);
+  const offenAlle = S.db.rampe.filter(r => !r.erledigt_am && pf(r));
   const neu = offenAlle.filter(r => !werListe(r).length).sort((x, y) => y.erfasst_am.localeCompare(x.erfasst_am));
   const open = offenAlle.filter(r => werListe(r).length).sort(byTermin);
-  const done = S.db.rampe.filter(r => r.erledigt_am).sort((x, y) => y.erledigt_am.localeCompare(x.erledigt_am));
+  const done = S.db.rampe.filter(r => r.erledigt_am && pf(r)).sort((x, y) => y.erledigt_am.localeCompare(x.erledigt_am));
   const seg = el('div', 'seg'); seg.setAttribute('role', 'group');
   [['neu', `Neu (${neu.length})`], ['offen', `Offen (${open.length})`], ['erledigt', `Erledigt (${done.length})`]].forEach(([v, l]) => {
     const b = btn(null, l, () => { S.rampeView = v; render(); }); b.setAttribute('aria-pressed', String(S.rampeView === v)); seg.append(b);
@@ -876,7 +889,8 @@ function renderRampe(main) {
   const list = { neu, offen: open, erledigt: done }[S.rampeView] || open;
   if (S.rampeView === 'neu' && list.length) main.append(el('p', 'hint', 'Neue Punkte ohne Zuständige. Sobald eine Person zugeteilt ist, wechselt der Punkt zu „Offen“.'));
   if (!list.length) {
-    main.append(el('div', 'empty-big', { neu: 'Keine neuen Punkte.', offen: 'Keine offenen Punkte. 👍', erledigt: 'Noch nichts erledigt.' }[S.rampeView]));
+    main.append(el('div', 'empty-big', S.rampeView === 'neu' && S.rampeFilter !== 'alle' ? 'Neue Punkte haben noch niemanden zugeteilt – sie erscheinen unter „Alle Personen“.'
+      : { neu: 'Keine neuen Punkte.', offen: 'Keine offenen Punkte. 👍', erledigt: 'Noch nichts erledigt.' }[S.rampeView]));
     return;
   }
   main.append(taskList(list.map(rampeCard)));
