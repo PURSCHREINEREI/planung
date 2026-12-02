@@ -117,7 +117,8 @@ function supabaseApi() {
       else ok(await sb.from('aemtli_erledigt').delete().eq('aemtli_id', id).eq('datum', datum));
     },
     async saveRampe(r) {
-      const row = { wer: r.wer || null, was: r.was, bemerkungen: r.bemerkungen, termin: r.termin || null };
+      const liste = r.wer_liste || [];
+      const row = { wer_liste: liste, wer: liste[0] || null, was: r.was, bemerkungen: r.bemerkungen, termin: r.termin || null };
       return r.id ? ok(await sb.from('rampe').update(row).eq('id', r.id).select().single())
                   : ok(await sb.from('rampe').insert(row).select().single());
     },
@@ -172,9 +173,9 @@ function demoApi() {
       A('sa', 'Feuerlöscher prüfen', 'Plombe und Druckanzeige kontrollieren', 'ganze Halle', 'einmalig', addDays(t0, 2), null)
     ];
     const rampe = [
-      { id: uuid(), wer: id('dk'), was: 'Beleuchtung Bankraum ersetzen', bemerkungen: 'LED-Röhren bestellen', termin: ymd(addDays(t0, 5)), erfasst_von: id('mp'), erfasst_name: 'Michael Purtschert', erfasst_am: now, erledigt_von: null, erledigt_name: null, erledigt_am: null },
-      { id: uuid(), wer: id('ok'), was: 'Ordnungssystem Beschläge', bemerkungen: 'Vorschlag an nächster Rampensitzung zeigen', termin: ymd(addDays(t0, -2)), erfasst_von: id('mp'), erfasst_name: 'Michael Purtschert', erfasst_am: now, erledigt_von: null, erledigt_name: null, erledigt_am: null },
-      { id: uuid(), wer: id('ms'), was: 'Leimgerät reinigen', bemerkungen: '', termin: ymd(addDays(t0, -6)), erfasst_von: id('mp'), erfasst_name: 'Michael Purtschert', erfasst_am: now, erledigt_von: id('ms'), erledigt_name: 'Manuel Schneider', erledigt_am: addDays(t0, -5).toISOString() }
+      { id: uuid(), wer_liste: [id('dk'), id('sa')], was: 'Beleuchtung Bankraum ersetzen', bemerkungen: 'LED-Röhren bestellen', termin: ymd(addDays(t0, 5)), erfasst_von: id('mp'), erfasst_name: 'Michael Purtschert', erfasst_am: now, erledigt_von: null, erledigt_name: null, erledigt_am: null },
+      { id: uuid(), wer_liste: [], was: 'Ordnungssystem Beschläge', bemerkungen: 'Vorschlag an nächster Rampensitzung zeigen', termin: ymd(addDays(t0, -2)), erfasst_von: id('mp'), erfasst_name: 'Michael Purtschert', erfasst_am: now, erledigt_von: null, erledigt_name: null, erledigt_am: null },
+      { id: uuid(), wer_liste: [id('ms')], was: 'Leimgerät reinigen', bemerkungen: '', termin: ymd(addDays(t0, -6)), erfasst_von: id('mp'), erfasst_name: 'Michael Purtschert', erfasst_am: now, erledigt_von: id('ms'), erledigt_name: 'Manuel Schneider', erledigt_am: addDays(t0, -5).toISOString() }
     ];
     const erledigt = [{ aemtli_id: aemtli[2].id, datum: ymd(addDays(t0, -1)), erledigt_von: id('js'), erledigt_name: 'Julian Schär', erledigt_am: new Date(Date.now() - 864e5).toISOString() }];
     return { profil, aemtli, erledigt, rampe, bild: [], files: {}, einstellung: { planer_passphrase: '' },
@@ -230,7 +231,8 @@ function demoApi() {
     },
     async saveRampe(r0) {
       await delay();
-      const row = { wer: r0.wer || null, was: r0.was, bemerkungen: r0.bemerkungen, termin: r0.termin || null };
+      const liste = r0.wer_liste || [];
+      const row = { wer_liste: liste, wer: liste[0] || null, was: r0.was, bemerkungen: r0.bemerkungen, termin: r0.termin || null };
       let r;
       if (r0.id) { r = db.rampe.find(x => x.id === r0.id); Object.assign(r, row); }
       else { r = { id: uuid(), ...row, erfasst_von: me().id, erfasst_name: meName(), erfasst_am: new Date().toISOString(), erledigt_von: null, erledigt_name: null, erledigt_am: null }; db.rampe.push(r); }
@@ -272,7 +274,7 @@ function demoApi() {
     async deleteUser(id) {
       needAdmin(); if (id === me().id) throw new Error('Das eigene Konto kann nicht gelöscht werden.');
       db.profil = db.profil.filter(p => p.id !== id);
-      db.aemtli.forEach(a => { if (a.wer === id) a.wer = null; }); db.rampe.forEach(r => { if (r.wer === id) r.wer = null; }); save();
+      db.aemtli.forEach(a => { if (a.wer === id) a.wer = null; }); db.rampe.forEach(r => { r.wer_liste = werListe(r).filter(x => x !== id); r.wer = r.wer_liste[0] || null; }); save();
     },
     async setFirmPassword(pw) { needAdmin(); if (!pw || pw.length < 6) throw new Error('Das Firmenpasswort braucht mindestens 6 Zeichen.'); db.pw.firm = pw; save(); },
     async setAdminPassword(id, pw) { needAdmin(); if (!pw || pw.length < 8) throw new Error('Mindestens 8 Zeichen.'); db.pw.admin[id] = pw; save(); },
@@ -293,7 +295,7 @@ const S = {
   tab: store('pur-tab') || 'aemtli',
   aemtliFilter: store('pur-aemtli-filter') || 'alle',   // 'alle' | 'none' | Profil-ID
   aemtliView: 'offen',
-  rampeView: 'offen',
+  rampeView: 'offen',   // 'neu' | 'offen' | 'erledigt'
   cal: { view: store('pur-view') || 'week', cur: today(), row: store('pur-row') || 'all', back: null },
   planer: { status: 'idle', msg: '', rows: new Map(), cats: new Map(), appts: [], generated: '', hash: '' },
   urls: {},
@@ -306,6 +308,9 @@ function indexData() {
   doneMap = new Map(S.db.erledigt.map(e => [e.aemtli_id + '|' + e.datum, e]));
 }
 const personName = id => (id && profById.get(id)?.name) || '—';
+/** Rampe: Liste der zuständigen Personen (ältere Einträge haben nur "wer") */
+const werListe = r => (r.wer_liste && r.wer_liste.length ? r.wer_liste : (r.wer ? [r.wer] : [])).filter(Boolean);
+const werNamen = r => { const n = werListe(r).map(id => profById.get(id)?.name).filter(Boolean); return n.length ? n.join(', ') : 'niemand bestimmt'; };
 const assignable = () => S.db.profil.filter(p => p.aktiv && !p.ist_admin).sort((a, b) => a.name.localeCompare(b.name, 'de'));
 const bilderOf = (kind, id) => S.db.bild.filter(b => b[kind + '_id'] === id);
 
@@ -559,6 +564,19 @@ function imageField(existing) {
 function field(label, input) { const l = el('label', 'fld'); l.append(el('span', null, label), input); return l; }
 function textInput(value, opts = {}) { const i = el('input'); i.type = opts.type || 'text'; i.value = value ?? ''; Object.assign(i, opts.props || {}); return i; }
 function textArea(value) { const t = el('textarea'); t.value = value ?? ''; t.rows = 3; return t; }
+/** Mehrfachauswahl Personen (Rampensitzung) */
+function werMulti(values) {
+  const wrap = el('div', 'fld'); wrap.append(el('span', null, 'Wer (mehrere möglich)'));
+  const box = el('div', 'chips'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Zuständige Personen');
+  const people = [...assignable()];
+  values.filter(v => !people.some(p => p.id === v) && profById.get(v)).forEach(v => people.push({ ...profById.get(v), name: profById.get(v).name + ' (inaktiv)' }));
+  const inputs = people.map(p => {
+    const l = el('label', 'chip'); const c = el('input'); c.type = 'checkbox'; c.value = p.id; c.checked = values.includes(p.id);
+    l.append(c, el('span', null, p.name)); box.append(l); return c;
+  });
+  wrap.append(box, el('p', 'hint', 'Ohne Auswahl erscheint der Punkt unter „Neu“.'));
+  return { node: wrap, value: () => inputs.filter(c => c.checked).map(c => c.value) };
+}
 function werSelect(value) {
   const s = el('select'); s.append(new Option('— niemand bestimmt —', ''));
   assignable().forEach(p => s.append(new Option(p.name, p.id)));
@@ -606,7 +624,7 @@ async function showLogin(message) {
 /* =====================================================================================
    Grundgerüst
    ===================================================================================== */
-const TABS = [['kalender', 'Kalender', 'cal'], ['aemtli', 'Ämtli', 'aemtli'], ['rampe', 'Rampe', 'rampe']];
+const TABS = [['kalender', 'Kalender', 'cal'], ['aemtli', 'Ämtli', 'aemtli'], ['rampe', 'Rampensitzung', 'rampe']];
 function buildShell() {
   document.body.classList.remove('no-nav');
   app.replaceChildren();
@@ -652,7 +670,7 @@ function render() {
   });
   const late = new Set(overdueAemtli(a => a.wer === S.me.id).map(i => i.a.id)).size + aemtliItems(today(), today(), a => a.wer === S.me.id).filter(i => !i.done).length;
   if (late) { const b = document.querySelector('nav.tabs button[data-tab="aemtli"]'); b?.append(el('span', 'badge', String(late))); }
-  const openR = S.db.rampe.filter(r => !r.erledigt_am && r.wer === S.me.id && r.termin && pd(r.termin) <= today()).length;
+  const openR = S.db.rampe.filter(r => !r.erledigt_am && werListe(r).includes(S.me.id) && r.termin && pd(r.termin) <= today()).length;
   if (openR) { const b = document.querySelector('nav.tabs button[data-tab="rampe"]'); b?.append(el('span', 'badge', String(openR))); }
 
   const fab = document.getElementById('fab');
@@ -842,15 +860,22 @@ function aemtliForm(a) {
    ===================================================================================== */
 function renderRampe(main) {
   main.append(el('h2', 'title', 'Rampensitzung'));
-  const open = S.db.rampe.filter(r => !r.erledigt_am).sort((x, y) => (x.termin || '9999').localeCompare(y.termin || '9999') || x.erfasst_am.localeCompare(y.erfasst_am));
+  const byTermin = (x, y) => (x.termin || '9999').localeCompare(y.termin || '9999') || x.erfasst_am.localeCompare(y.erfasst_am);
+  const offenAlle = S.db.rampe.filter(r => !r.erledigt_am);
+  const neu = offenAlle.filter(r => !werListe(r).length).sort((x, y) => y.erfasst_am.localeCompare(x.erfasst_am));
+  const open = offenAlle.filter(r => werListe(r).length).sort(byTermin);
   const done = S.db.rampe.filter(r => r.erledigt_am).sort((x, y) => y.erledigt_am.localeCompare(x.erledigt_am));
   const seg = el('div', 'seg'); seg.setAttribute('role', 'group');
-  [['offen', `Offen (${open.length})`], ['erledigt', `Erledigt (${done.length})`]].forEach(([v, l]) => {
+  [['neu', `Neu (${neu.length})`], ['offen', `Offen (${open.length})`], ['erledigt', `Erledigt (${done.length})`]].forEach(([v, l]) => {
     const b = btn(null, l, () => { S.rampeView = v; render(); }); b.setAttribute('aria-pressed', String(S.rampeView === v)); seg.append(b);
   });
   main.append(seg);
-  const list = S.rampeView === 'offen' ? open : done;
-  if (!list.length) { main.append(el('div', 'empty-big', S.rampeView === 'offen' ? 'Keine offenen Punkte. 👍' : 'Noch nichts erledigt.')); return; }
+  const list = { neu, offen: open, erledigt: done }[S.rampeView] || open;
+  if (S.rampeView === 'neu' && list.length) main.append(el('p', 'hint', 'Neue Punkte ohne Zuständige. Sobald eine Person zugeteilt ist, wechselt der Punkt zu „Offen“.'));
+  if (!list.length) {
+    main.append(el('div', 'empty-big', { neu: 'Keine neuen Punkte.', offen: 'Keine offenen Punkte. 👍', erledigt: 'Noch nichts erledigt.' }[S.rampeView]));
+    return;
+  }
   main.append(taskList(list.map(rampeCard)));
 }
 
@@ -862,7 +887,7 @@ function rampeCard(r) {
   const body = btn('body', null, () => rampeDetail(r));
   body.append(el('span', 't', r.was));
   const m = el('span', 'm');
-  m.append(el('span', null, '👤 ' + personName(r.wer)));
+  m.append(el('span', werListe(r).length ? null : 'tag', '👤 ' + werNamen(r)));
   if (r.termin) m.append(el('span', late ? 'bad' : null, 'Termin ' + relDay(pd(r.termin))));
   m.append(el('span', null, 'erfasst ' + fmtDate(new Date(r.erfasst_am))));
   const nb = bilderOf('rampe', r.id).length; if (nb) m.append(el('span', null, '📷 ' + nb));
@@ -882,7 +907,7 @@ function rampeDetail(r) {
   openSheet(r.was, (s, close) => {
     const dl = el('dl');
     const add = (k, v) => { if (v == null || v === '') return; dl.append(el('dt', null, k), el('dd', null, v)); };
-    add('Wer', personName(r.wer)); add('Was', r.was); add('Bemerkungen', r.bemerkungen);
+    add('Wer', werNamen(r)); add('Was', r.was); add('Bemerkungen', r.bemerkungen);
     if (r.termin) add('Termin', fmtDate(pd(r.termin)));
     add('Erfasst', `${fmtStamp(r.erfasst_am)} von ${r.erfasst_name || '—'}`);
     s.append(dl);
@@ -899,15 +924,15 @@ function rampeDetail(r) {
 }
 
 function rampeForm(r) {
-  const isNew = !r; r = r || { wer: '', was: '', bemerkungen: '', termin: '' };
+  const isNew = !r; r = r || { wer_liste: [], was: '', bemerkungen: '', termin: '' };
   openSheet(isNew ? 'Neuer Punkt' : 'Punkt bearbeiten', (s, close) => {
     const form = el('form', 'f');
-    const wer = werSelect(r.wer), was = textInput(r.was, { props: { required: true } }), bem = textArea(r.bemerkungen);
+    const wer = werMulti(werListe(r)), was = textInput(r.was, { props: { required: true } }), bem = textArea(r.bemerkungen);
     const termin = textInput(r.termin || '', { type: 'date' });
     const pics = imageField(isNew ? [] : bilderOf('rampe', r.id));
     const err = el('div', 'err'); const save = btn('btn primary', 'Speichern', null, 'submit');
     const bs = el('div', 'btns'); bs.append(btn('btn', 'Abbrechen', close), save);
-    form.append(field('Wer', wer), field('Was', was), field('Bemerkungen', bem), field('Fertigstellungstermin', termin));
+    form.append(wer.node, field('Was', was), field('Bemerkungen', bem), field('Fertigstellungstermin', termin));
     if (isNew) form.append(el('p', 'hint', `Wird mit Zeitstempel und „${S.me.name}“ als erfasst gespeichert.`));
     form.append(pics.node, err, bs);
     s.append(form);
@@ -916,9 +941,12 @@ function rampeForm(r) {
       if (!was.value.trim()) { err.textContent = 'Bitte angeben, was zu tun ist.'; return; }
       save.disabled = true; save.textContent = 'Speichern …';
       try {
-        const saved = await api.saveRampe({ id: r.id, wer: wer.value, was: was.value.trim(), bemerkungen: bem.value.trim(), termin: termin.value || null });
+        const liste = wer.value();
+        const saved = await api.saveRampe({ id: r.id, wer_liste: liste, was: was.value.trim(), bemerkungen: bem.value.trim(), termin: termin.value || null });
         await pics.commit('rampe', saved.id);
-        await reload(); close(); S.rampeView = 'offen'; render(); toast('Gespeichert');
+        await reload(); close();
+        if (!r.erledigt_am) S.rampeView = liste.length ? 'offen' : 'neu';
+        render(); toast(!r.erledigt_am && liste.length && !werListe(r).length && !isNew ? 'Zugeteilt – jetzt unter „Offen“' : 'Gespeichert');
       } catch (ex) { err.textContent = ex.message; save.disabled = false; save.textContent = 'Speichern'; }
     });
     if (isNew) setTimeout(() => was.focus(), 50);
@@ -939,7 +967,7 @@ function extrasOn(day) {
   const person = rowFilterPerson();
   const fa = person ? (a => a.wer === person.id) : null;
   const ae = aemtliItems(day, day, fa);
-  const ra = S.db.rampe.filter(r => r.termin && sameDay(pd(r.termin), day) && (!person || r.wer === person.id));
+  const ra = S.db.rampe.filter(r => r.termin && sameDay(pd(r.termin), day) && (!person || werListe(r).includes(person.id)));
   return { ae, ra };
 }
 function apptsOn(day) {
@@ -972,7 +1000,7 @@ function extraCard(kind, x, day) {
   b.style.setProperty('--c', isA ? 'var(--aemtli)' : 'var(--rampe)');
   b.append(el('span', 'bar'));
   const body = el('span', 'body'); body.append(el('span', 't', title));
-  const m = el('span', 'm'); m.append(el('span', 'tag ' + kind, isA ? 'Ämtli' : 'Rampe'), el('span', null, '👤 ' + personName(isA ? x.a.wer : x.wer)));
+  const m = el('span', 'm'); m.append(el('span', 'tag ' + kind, isA ? 'Ämtli' : 'Rampe'), el('span', null, '👤 ' + (isA ? personName(x.a.wer) : werNamen(x))));
   if (done) m.append(el('span', null, '✓ ' + (isA ? x.done.erledigt_name : x.erledigt_name)));
   body.append(m); b.append(body); return b;
 }
