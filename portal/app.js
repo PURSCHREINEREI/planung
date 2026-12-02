@@ -291,7 +291,8 @@ const S = {
   me: null,
   db: { profil: [], aemtli: [], erledigt: [], rampe: [], bild: [], einstellung: {} },
   tab: store('pur-tab') || 'aemtli',
-  aemtliFilter: store('pur-aemtli-filter') || 'alle',
+  aemtliFilter: store('pur-aemtli-filter') || 'alle',   // 'alle' | 'none' | Profil-ID
+  aemtliView: 'offen',
   rampeView: 'offen',
   cal: { view: store('pur-view') || 'week', cur: today(), row: store('pur-row') || 'all', back: null },
   planer: { status: 'idle', msg: '', rows: new Map(), cats: new Map(), appts: [], generated: '', hash: '' },
@@ -380,7 +381,13 @@ function aemtliItems(from, to, filterFn) {
   }
   return out.sort((x, y) => x.d - y.d || x.a.was.localeCompare(y.a.was, 'de'));
 }
-const mineFilter = () => S.aemtliFilter === 'meine' ? (a => a.wer === S.me.id) : null;
+function personFilter() {
+  const v = S.aemtliFilter;
+  if (v === 'meine') S.aemtliFilter = S.me.id;                       // alte gespeicherte Werte
+  else if (v === 'liste' || (v !== 'alle' && v !== 'none' && !profById.has(v))) S.aemtliFilter = 'alle';
+  const f = S.aemtliFilter;
+  return f === 'alle' ? null : f === 'none' ? (a => !a.wer) : (a => a.wer === f);
+}
 function overdueAemtli(filterFn) { const t = today(); return aemtliItems(addDays(t, -60), addDays(t, -1), filterFn).filter(i => !i.done); }
 
 /* =====================================================================================
@@ -676,32 +683,59 @@ function openMeSheet() {
    Ämtli
    ===================================================================================== */
 function renderAemtli(main) {
-  const t = today(); const f = mineFilter();
+  const t = today(); const f = personFilter();
   main.append(el('h2', 'title', 'Ämtli'));
+
+  // Person wählen (wie Zeilen-Filter im Kalender)
+  const tools = el('div', 'tools');
+  const sel = el('select'); sel.setAttribute('aria-label', 'Person filtern');
+  sel.append(new Option('Alle Personen', 'alle'), new Option('Nicht zugeteilt', 'none'));
+  assignable().forEach(p => sel.append(new Option(p.name + (p.id === S.me.id ? ' (ich)' : ''), p.id)));
+  if (!assignable().some(p => p.id === S.aemtliFilter) && S.aemtliFilter !== 'none') S.aemtliFilter = 'alle';
+  sel.value = S.aemtliFilter;
+  sel.addEventListener('change', () => { S.aemtliFilter = sel.value; store('pur-aemtli-filter', sel.value); render(); });
+  tools.append(sel); main.append(tools);
+
+  // Überfällig: pro Ämtli nur der jüngste offene Termin (+ Anzahl weiterer offener Tage)
+  const lateBy = new Map();
+  overdueAemtli(f).forEach(i => { const x = lateBy.get(i.a.id); lateBy.set(i.a.id, x ? { ...i, more: x.more + 1 } : { ...i, more: 0 }); });
+  const late = [...lateBy.values()].sort((x, y) => x.d - y.d);
+  const heute = aemtliItems(t, t, f).filter(i => !i.done);
+  // Erledigt: letzte 30 Tage, neueste zuerst
+  const von = addDays(t, -30);
+  const done = aemtliItems(von, t, f).filter(i => i.done)
+    .sort((x, y) => y.d - x.d || y.done.erledigt_am.localeCompare(x.done.erledigt_am));
+
   const seg = el('div', 'seg'); seg.setAttribute('role', 'group');
-  [['alle', 'Alle'], ['meine', 'Meine'], ['liste', 'Verwalten']].forEach(([v, l]) => {
-    const b = btn(null, l, () => { S.aemtliFilter = v; store('pur-aemtli-filter', v); render(); });
-    b.setAttribute('aria-pressed', String(S.aemtliFilter === v)); seg.append(b);
+  [['offen', `Offen (${late.length + heute.length})`], ['erledigt', `Erledigt (${done.length})`]].forEach(([v, l]) => {
+    const b = btn(null, l, () => { S.aemtliView = v; render(); });
+    b.setAttribute('aria-pressed', String(S.aemtliView === v)); seg.append(b);
   });
   main.append(seg);
 
-  if (S.aemtliFilter === 'liste') return renderAemtliListe(main);
   if (!S.db.aemtli.length) { main.append(el('div', 'empty-big', 'Noch keine Ämtli erfasst. Mit „+ Neues Ämtli“ das erste anlegen.')); return; }
 
-  // Überfällig: pro Ämtli nur der jüngste offene Termin (+ Anzahl weiterer offener Tage)
-  const lateAll = overdueAemtli(f); const lateBy = new Map();
-  lateAll.forEach(i => { const x = lateBy.get(i.a.id); lateBy.set(i.a.id, x ? { ...i, more: x.more + 1 } : { ...i, more: 0 }); });
-  const late = [...lateBy.values()].sort((x, y) => x.d - y.d);
+  if (S.aemtliView === 'erledigt') {
+    if (!done.length) { main.append(el('div', 'empty-big', 'In den letzten 30 Tagen nichts erledigt.')); return; }
+    let cur = null, list = null;
+    done.forEach(i => {
+      const k = ymd(i.d);
+      if (k !== cur) { cur = k; main.append(sectionTitle(cap(dayShort.format(i.d)) + ' · ' + fmtDate(i.d), done.filter(x => ymd(x.d) === k).length)); list = taskList([]); main.append(list); }
+      list.append(aemtliCard(i));
+    });
+    return;
+  }
+
   if (late.length) { main.append(sectionTitle('Überfällig', late.length, true)); main.append(taskList(late.map(i => aemtliCard(i, true)))); }
 
-  const heute = aemtliItems(t, t, f);
   main.append(sectionTitle('Heute · ' + cap(dayShort.format(t)), heute.length));
-  main.append(heute.length ? taskList(heute.map(i => aemtliCard(i))) : el('div', 'empty', 'Heute ist nichts fällig.'));
+  main.append(heute.length ? taskList(heute.map(i => aemtliCard(i))) : el('div', 'empty', 'Heute ist nichts mehr offen.'));
 
-  // Demnächst: pro Ämtli nur der nächste Termin in den nächsten 14 Tagen
-  const seen = new Set();
-  const next = aemtliItems(addDays(t, 1), addDays(t, 14), f).filter(i => !seen.has(i.a.id) && seen.add(i.a.id));
-  main.append(sectionTitle('Nächste 14 Tage', next.length));
+  // Demnächst: pro Ämtli der nächste Termin nach heute (auch weiter weg, damit jedes Ämtli erreichbar bleibt)
+  const next = S.db.aemtli.filter(a => !f || f(a))
+    .map(a => ({ a, d: nextOccurrence(a, addDays(t, 1)), done: null }))
+    .filter(i => i.d).sort((x, y) => x.d - y.d || x.a.was.localeCompare(y.a.was, 'de'));
+  main.append(sectionTitle('Demnächst', next.length));
   main.append(next.length ? taskList(next.map(i => aemtliCard(i))) : el('div', 'empty', 'Nichts geplant.'));
 }
 function sectionTitle(text, n, bad) { const t = el('div', 'section-title' + (bad ? ' bad' : ''), text); if (n != null) t.append(el('span', 'n', `(${n})`)); return t; }
@@ -801,22 +835,6 @@ function aemtliForm(a) {
     });
     if (isNew) setTimeout(() => was.focus(), 50);
   });
-}
-
-function renderAemtliListe(main) {
-  const list = [...S.db.aemtli].sort((x, y) => x.was.localeCompare(y.was, 'de'));
-  main.append(sectionTitle('Alle Ämtli', list.length));
-  if (!list.length) { main.append(el('div', 'empty-big', 'Noch keine Ämtli erfasst.')); return; }
-  const t = today();
-  main.append(taskList(list.map(a => {
-    const n = nextOccurrence(a, t);
-    const c = btn('card', null, () => aemtliDetail(a, null)); c.style.setProperty('--c', 'var(--aemtli)');
-    c.append(el('span', 'bar'));
-    const body = el('span', 'body'); body.append(el('span', 't', a.was));
-    const m = el('span', 'm'); m.append(el('span', null, '👤 ' + personName(a.wer)), el('span', null, serieText(a)));
-    m.append(el('span', n ? null : 'tag', n ? 'Nächster: ' + relDay(n) : 'abgeschlossen'));
-    body.append(m); c.append(body); return c;
-  })));
 }
 
 /* =====================================================================================
