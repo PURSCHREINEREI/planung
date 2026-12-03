@@ -113,9 +113,16 @@ function supabaseApi() {
       if (bilder.length) await bucket().remove(bilder.map(b => b.pfad));
       ok(await sb.from('aemtli').delete().eq('id', id));
     },
-    async tickAemtli(id, datum, on) {
-      if (on) ok(await sb.from('aemtli_erledigt').insert({ aemtli_id: id, datum }));
+    async tickAemtli(id, datum, on, status = 'erledigt', grund = '') {
+      if (on) ok(await sb.from('aemtli_erledigt').insert(status === 'erledigt' ? { aemtli_id: id, datum } : { aemtli_id: id, datum, status, grund }));
       else ok(await sb.from('aemtli_erledigt').delete().eq('aemtli_id', id).eq('datum', datum));
+    },
+    async loadErledigt(von, bis) {
+      const out = [];
+      for (let i = 0; ; i += 1000) {
+        const rows = ok(await sb.from('aemtli_erledigt').select('*').gte('datum', von).lte('datum', bis).order('datum').range(i, i + 999));
+        out.push(...rows); if (rows.length < 1000) return out;
+      }
     },
     async saveRampe(r) {
       const liste = r.wer_liste || [];
@@ -222,15 +229,16 @@ function demoApi() {
       db.aemtli = db.aemtli.filter(x => x.id !== id); db.erledigt = db.erledigt.filter(x => x.aemtli_id !== id);
       db.bild.filter(b => b.aemtli_id === id).forEach(b => delete db.files[b.pfad]); db.bild = db.bild.filter(b => b.aemtli_id !== id); save();
     },
-    async tickAemtli(id, datum, on) {
+    async tickAemtli(id, datum, on, status = 'erledigt', grund = '') {
       await delay();
       if (on) {
         if (datum > ymd(today())) throw new Error('Ämtli können erst am Fälligkeitstag abgehakt werden.');
         if (db.erledigt.some(e => e.aemtli_id === id && e.datum === datum)) return;
-        db.erledigt.push({ aemtli_id: id, datum, erledigt_von: me().id, erledigt_name: meName(), erledigt_am: new Date().toISOString() });
+        db.erledigt.push({ aemtli_id: id, datum, erledigt_von: me().id, erledigt_name: meName(), erledigt_am: new Date().toISOString(), status, grund });
       } else db.erledigt = db.erledigt.filter(e => !(e.aemtli_id === id && e.datum === datum));
       save();
     },
+    async loadErledigt(von, bis) { db = store(KEY) || db; return clone(db.erledigt.filter(e => e.datum >= von && e.datum <= bis)); },
     async saveRampe(r0) {
       await delay();
       const liste = r0.wer_liste || [];
@@ -314,6 +322,7 @@ const personName = id => (id && profById.get(id)?.name) || '—';
 /** Ämtli/Rampe: Liste der zuständigen Personen (ältere Einträge haben nur "wer") */
 const werListe = r => (r.wer_liste && r.wer_liste.length ? r.wer_liste : (r.wer ? [r.wer] : [])).filter(Boolean);
 const werNamen = r => { const n = werListe(r).map(id => profById.get(id)?.name).filter(Boolean); return n.length ? n.join(', ') : 'niemand bestimmt'; };
+const isStorno = e => !!e && e.status === 'storniert';
 const assignable = () => S.db.profil.filter(p => p.aktiv && !p.ist_admin).sort((a, b) => a.name.localeCompare(b.name, 'de'));
 const bilderOf = (kind, id) => S.db.bild.filter(b => b[kind + '_id'] === id);
 
@@ -716,12 +725,10 @@ function renderAemtli(main) {
   if (!assignable().some(p => p.id === S.aemtliFilter) && S.aemtliFilter !== 'none') S.aemtliFilter = 'alle';
   sel.value = S.aemtliFilter;
   sel.addEventListener('change', () => { S.aemtliFilter = sel.value; store('pur-aemtli-filter', sel.value); render(); });
-  tools.append(sel); main.append(tools);
+  tools.append(sel, btn('today', '📊 Auswertung', () => openAuswertung())); main.append(tools);
 
-  // Überfällig: pro Ämtli nur der jüngste offene Termin (+ Anzahl weiterer offener Tage)
-  const lateBy = new Map();
-  overdueAemtli(f).forEach(i => { const x = lateBy.get(i.a.id); lateBy.set(i.a.id, x ? { ...i, more: x.more + 1 } : { ...i, more: 0 }); });
-  const late = [...lateBy.values()].sort((x, y) => x.d - y.d);
+  // Überfällig: jeder nicht quittierte Termin einzeln (abhaken oder stornieren)
+  const late = overdueAemtli(f);
   const heute = aemtliItems(t, t, f).filter(i => !i.done);
   // Erledigt: letzte 30 Tage, neueste zuerst
   const von = addDays(t, -30);
@@ -739,6 +746,7 @@ function renderAemtli(main) {
 
   if (S.aemtliView === 'erledigt') {
     if (!done.length) { main.append(el('div', 'empty-big', 'In den letzten 30 Tagen nichts erledigt.')); return; }
+    main.append(el('p', 'hint', 'Letzte 30 Tage, inkl. stornierte Termine. Ältere Termine: „📊 Auswertung“.'));
     let cur = null, list = null;
     done.forEach(i => {
       const k = ymd(i.d);
@@ -748,7 +756,11 @@ function renderAemtli(main) {
     return;
   }
 
-  if (late.length) { main.append(sectionTitle('Überfällig', late.length, true)); main.append(taskList(late.map(i => aemtliCard(i, true)))); }
+  if (late.length) {
+    main.append(sectionTitle('Überfällig – nicht quittiert', late.length, true));
+    main.append(el('p', 'hint', 'Nachträglich abhaken – oder „Storno“, wenn bewusst nicht gemacht.'));
+    main.append(taskList(late.map(i => aemtliCard(i, true))));
+  }
 
   main.append(sectionTitle('Heute · ' + cap(dayShort.format(t)), heute.length));
   main.append(heute.length ? taskList(heute.map(i => aemtliCard(i))) : el('div', 'empty', 'Heute ist nichts mehr offen.'));
@@ -763,32 +775,61 @@ function renderAemtli(main) {
 function sectionTitle(text, n, bad) { const t = el('div', 'section-title' + (bad ? ' bad' : ''), text); if (n != null) t.append(el('span', 'n', `(${n})`)); return t; }
 function taskList(nodes) { const l = el('div', 'list'); l.append(...nodes); return l; }
 
-function aemtliCard(item, late) {
+/** onChange: nach Abhaken/Stornieren aufgerufen (z.B. Karte im Popup ersetzen) */
+function aemtliCard(item, late, onChange) {
   const { a, d, done } = item;
-  const card = el('div', 'task' + (done ? ' done' : '') + (late && !done ? ' late' : ''));
+  const storno = isStorno(done);
+  const card = el('div', 'task' + (storno ? ' storno' : done ? ' done' : '') + (late && !done ? ' late' : ''));
   const future = d > today();
-  const chk = btn('check', null, () => toggleAemtli(item));
-  chk.append(el('i', null, '✓')); chk.disabled = future;
-  chk.setAttribute('aria-label', future ? 'Erst am Fälligkeitstag abhakbar' : done ? 'Als offen markieren' : 'Als erledigt abhaken');
+  const after = async p => { if (await p && onChange) onChange(); };
+  const chk = btn('check', null, () => after(toggleAemtli(item)));
+  chk.append(el('i', null, storno ? '✕' : '✓')); chk.disabled = future;
+  chk.setAttribute('aria-label', future ? 'Erst am Fälligkeitstag abhakbar' : done ? 'Wieder als offen markieren' : 'Als erledigt abhaken');
   const body = btn('body', null, () => aemtliDetail(a, d));
   body.append(el('span', 't', a.was));
   const m = el('span', 'm');
   m.append(el('span', werListe(a).length ? null : 'tag', '👤 ' + werNamen(a)));
   if (a.wo) m.append(el('span', null, '📍 ' + a.wo));
   m.append(el('span', late && !done ? 'bad' : null, relDay(d)));
-  if (item.more) m.append(el('span', 'tag bad', `+${item.more} weitere Tage offen`));
   if (a.serie !== 'einmalig') m.append(el('span', 'tag', SERIE[a.serie]));
   const nb = bilderOf('aemtli', a.id).length; if (nb) m.append(el('span', null, '📷 ' + nb));
   body.append(m);
-  if (done) body.append(el('span', 'visa', `✓ ${done.erledigt_name} · ${fmtStamp(done.erledigt_am)}`));
+  if (storno) body.append(el('span', 'visa storno', `✕ Storniert · ${done.erledigt_name} · ${fmtStamp(done.erledigt_am)}${done.grund ? ' · „' + done.grund + '“' : ''}`));
+  else if (done) body.append(el('span', 'visa', `✓ ${done.erledigt_name} · ${fmtStamp(done.erledigt_am)}`));
   card.append(chk, body);
+  if (!done && !future) {
+    card.classList.add('has-x');
+    const x = btn('xbtn', 'Storno', () => after(stornoAemtli(item)));
+    x.setAttribute('aria-label', 'Stornieren – bewusst nicht gemacht'); card.append(x);
+  }
   return card;
 }
 
+/** gibt true zurück, wenn etwas geändert wurde */
 async function toggleAemtli({ a, d, done }) {
   const on = !done;
-  if (!on && !(await confirmSheet('Wieder öffnen?', `„${a.was}“ vom ${fmtDate(d)} wieder als offen markieren? Das Visum von ${done.erledigt_name} wird entfernt.`, 'Wieder öffnen'))) return;
-  await run(async () => { await api.tickAemtli(a.id, ymd(d), on); await reload(); render(); }, on ? 'Erledigt ✓' : 'Wieder offen');
+  if (!on && !(await confirmSheet('Wieder öffnen?', `„${a.was}“ vom ${fmtDate(d)} wieder als offen markieren? ${isStorno(done) ? 'Die Stornierung' : 'Das Visum'} von ${done.erledigt_name} wird entfernt.`, 'Wieder öffnen'))) return false;
+  try { await run(async () => { await api.tickAemtli(a.id, ymd(d), on); await reload(); render(); }, on ? 'Erledigt ✓' : 'Wieder offen'); return true; }
+  catch (e) { return false; }
+}
+
+/** Termin stornieren = bewusst nicht gemacht (zählt nicht mehr als überfällig) */
+function stornoAemtli({ a, d }) {
+  return new Promise(resolve => {
+    let changed = false;
+    openSheet('Termin stornieren?', (s, close) => {
+      s.append(el('p', null, `„${a.was}“ vom ${fmtDate(d)} wurde bewusst nicht gemacht. Der Termin wird mit deinem Visum als storniert markiert und erscheint nicht mehr als überfällig.`));
+      const grund = textArea(''); grund.maxLength = 500; grund.rows = 2; grund.placeholder = 'z.B. Ferien, Maschine defekt, nicht nötig';
+      const err = el('div', 'err');
+      const ok = btn('btn primary', 'Stornieren', async () => {
+        ok.disabled = true;
+        try { await api.tickAemtli(a.id, ymd(d), true, 'storniert', grund.value.trim()); await reload(); render(); changed = true; close(); toast('Storniert'); }
+        catch (e) { err.textContent = e.message; ok.disabled = false; }
+      });
+      const b = el('div', 'btns'); b.append(btn('btn', 'Abbrechen', close), ok);
+      s.append(field('Grund (freiwillig)', grund), err, b);
+    }, () => resolve(changed));
+  });
 }
 
 function aemtliDetail(a, d) {
@@ -803,9 +844,11 @@ function aemtliDetail(a, d) {
     const bilder = bilderOf('aemtli', a.id); if (bilder.length) s.append(picGrid(bilder));
     if (d) {
       const done = doneMap.get(a.id + '|' + ymd(d));
-      if (done) s.append(el('div', 'visa-box', `✓ Erledigt von ${done.erledigt_name} am ${fmtStamp(done.erledigt_am)}`));
+      if (isStorno(done)) s.append(el('div', 'visa-box storno', `✕ Storniert von ${done.erledigt_name} am ${fmtStamp(done.erledigt_am)}${done.grund ? ' – Grund: ' + done.grund : ''}`));
+      else if (done) s.append(el('div', 'visa-box', `✓ Erledigt von ${done.erledigt_name} am ${fmtStamp(done.erledigt_am)}`));
       if (d <= today()) {
-        s.append(btn('big-check' + (done ? ' on' : ''), done ? '✓ Erledigt – wieder öffnen' : 'Als erledigt abhaken', async () => { close(); await toggleAemtli({ a, d, done }); }));
+        s.append(btn('big-check' + (done ? ' on' : '') + (isStorno(done) ? ' storno' : ''), isStorno(done) ? '✕ Storniert – wieder öffnen' : done ? '✓ Erledigt – wieder öffnen' : 'Als erledigt abhaken', async () => { close(); await toggleAemtli({ a, d, done }); }));
+        if (!done) s.append(btn('btn wide', 'Stornieren – bewusst nicht gemacht', async () => { close(); await stornoAemtli({ a, d }); }));
       } else s.append(el('p', 'hint', 'Kann am Fälligkeitstag abgehakt werden.'));
     } else {
       const n = nextOccurrence(a, today()); s.append(el('p', 'hint', n ? 'Nächster Termin: ' + relDay(n) + ', ' + fmtDate(n) : 'Keine weiteren Termine.'));
@@ -857,6 +900,119 @@ function aemtliForm(a) {
     });
     if (isNew) setTimeout(() => was.focus(), 50);
   });
+}
+
+/* =====================================================================================
+   Ämtli-Auswertung (Tabelle aller Termine bis heute)
+   ===================================================================================== */
+const AW_STATUS = { erledigt: 'Erledigt', storniert: 'Storniert', offen: 'Nicht quittiert', heute: 'Heute offen' };
+function openAuswertung() {
+  const t = today();
+  const first = S.db.aemtli.reduce((m, a) => (a.start_datum < m ? a.start_datum : m), ymd(t));
+  const st = { person: S.aemtliFilter, status: 'alle', von: [ymd(addDays(t, -90)), first].sort()[1], bis: ymd(t) };
+  openSheet('📊 Ämtli-Auswertung', (s) => {
+    s.classList.add('wide');
+    const ctl = el('div', 'aw-ctl');
+    const person = el('select'); person.append(new Option('Alle Personen', 'alle'), new Option('Nicht zugeteilt', 'none'));
+    assignable().forEach(p => person.append(new Option(p.name, p.id)));
+    person.value = [...person.options].some(o => o.value === st.person) ? st.person : 'alle';
+    const status = el('select'); status.append(new Option('Alle Status', 'alle'));
+    Object.entries(AW_STATUS).forEach(([k, v]) => status.append(new Option(v, k)));
+    const von = textInput(st.von, { type: 'date' }), bis = textInput(st.bis, { type: 'date', props: { max: ymd(t) } });
+    const quick = el('div', 'chips');
+    [['4 Wochen', 28], ['3 Monate', 91], ['12 Monate', 365], ['Alles', null]].forEach(([l, n]) => quick.append(btn('chip', l, () => {
+      von.value = n ? [ymd(addDays(t, -n)), first].sort()[1] : first; bis.value = ymd(t); load();
+    })));
+    ctl.append(field('Person', person), field('Status', status), field('Von', von), field('Bis', bis));
+    const out = el('div', 'aw-out', 'Laden …');
+    s.append(ctl, quick, out);
+
+    let rows = [];
+    async function load() {
+      out.replaceChildren(el('div', 'empty', 'Laden …'));
+      try {
+        const v = von.value || first, b = (bis.value && bis.value < ymd(t)) ? bis.value : ymd(t);
+        if (v > b) { out.replaceChildren(el('div', 'empty', 'Das Von-Datum liegt nach dem Bis-Datum.')); return; }
+        const erl = await api.loadErledigt(v, b);
+        const m = new Map(erl.map(e => [e.aemtli_id + '|' + e.datum, e]));
+        rows = [];
+        for (const a of S.db.aemtli) for (const d of occurrences(a, pd(v), pd(b))) {
+          const e = m.get(a.id + '|' + ymd(d)) || null;
+          rows.push({ a, d, e, st: e ? (isStorno(e) ? 'storniert' : 'erledigt') : (sameDay(d, t) ? 'heute' : 'offen') });
+        }
+        rows.sort((x, y) => y.d - x.d || x.a.was.localeCompare(y.a.was, 'de'));
+        draw();
+      } catch (e) { out.replaceChildren(el('div', 'planer-note bad', 'Fehler: ' + e.message)); }
+    }
+    function filtered(withStatus) {
+      const p = person.value;
+      return rows.filter(r => (p === 'alle' || (p === 'none' ? !werListe(r.a).length : werListe(r.a).includes(p)))
+        && (!withStatus || status.value === 'alle' || r.st === status.value));
+    }
+    function draw() {
+      const base = filtered(false), list = filtered(true);
+      out.replaceChildren();
+      // Übersicht
+      const cnt = k => base.filter(r => r.st === k).length;
+      const fertig = cnt('erledigt') + cnt('storniert') + cnt('offen');
+      const sum = el('div', 'aw-sum');
+      [['erledigt', cnt('erledigt')], ['storniert', cnt('storniert')], ['offen', cnt('offen')], ['heute', cnt('heute')]].forEach(([k, n]) => {
+        const c = btn('aw-stat ' + k + (status.value === k ? ' on' : ''), null, () => { status.value = status.value === k ? 'alle' : k; draw(); });
+        c.append(el('b', null, String(n)), el('span', null, AW_STATUS[k])); sum.append(c);
+      });
+      out.append(sum);
+      if (fertig) out.append(el('p', 'hint', `Erledigt-Quote: ${Math.round(cnt('erledigt') / fertig * 100)} % von ${fertig} fälligen Terminen (ohne heute).`));
+
+      // Pro Person
+      if (person.value === 'alle' && base.length) {
+        const per = new Map();
+        base.forEach(r => { (werListe(r.a).length ? werListe(r.a) : [null]).forEach(id => {
+          const k = id || 'none'; const x = per.get(k) || { name: id ? personName(id) : 'Nicht zugeteilt', erledigt: 0, storniert: 0, offen: 0, heute: 0 };
+          x[r.st]++; per.set(k, x);
+        }); });
+        const tb = table(['Person', 'Erledigt', 'Storniert', 'Nicht quittiert'], [...per.values()].sort((x, y) => x.name.localeCompare(y.name, 'de'))
+          .map(x => [x.name, x.erledigt, x.storniert, { v: x.offen, cls: x.offen ? 'bad' : '' }]), 'num');
+        out.append(sectionTitle('Pro Person'), tb);
+        out.append(el('p', 'hint', 'Ämtli mit mehreren Personen zählen bei jeder Person.'));
+      }
+
+      // Alle Termine
+      out.append(sectionTitle('Termine', list.length));
+      if (!list.length) { out.append(el('div', 'empty', 'Keine Termine im gewählten Bereich.')); return; }
+      const shown = list.slice(0, 500);
+      out.append(table(['Datum', 'Status', 'Ämtli', 'Zuständig', 'Wo', 'Visum / Grund'], shown.map(r => [
+        fmtDate(r.d), { v: AW_STATUS[r.st], cls: 'st ' + r.st }, { v: r.a.was, cls: 'wide' }, werNamen(r.a), r.a.wo || '',
+        r.e ? `${r.e.erledigt_name}, ${fmtStamp(r.e.erledigt_am)}${r.e.grund ? ' – ' + r.e.grund : ''}` : ''
+      ]), '', i => aemtliDetail(shown[i].a, shown[i].d)));
+      if (list.length > shown.length) out.append(el('p', 'hint', `Angezeigt: die neuesten 500 von ${list.length}. Alle Termine sind in der Excel-Datei.`));
+      out.append(btn('btn wide', '⬇ Als Excel-Datei (CSV) speichern', () => csv(list)));
+    }
+    function csv(list) {
+      const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+      const lines = [['Datum', 'Ämtli', 'Wie', 'Wo', 'Zuständig', 'Status', 'Visum', 'Zeitpunkt', 'Grund'].map(q).join(';')];
+      list.slice().reverse().forEach(r => lines.push([fmtDate(r.d), r.a.was, r.a.wie, r.a.wo, werNamen(r.a), AW_STATUS[r.st],
+        r.e?.erledigt_name, r.e ? fmtStamp(r.e.erledigt_am) : '', r.e?.grund].map(q).join(';')));
+      const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const a = el('a'); a.href = URL.createObjectURL(blob); a.download = `Ämtli-Auswertung ${von.value} bis ${bis.value}.csv`;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+    person.addEventListener('change', draw); status.addEventListener('change', draw);
+    von.addEventListener('change', load); bis.addEventListener('change', load);
+    load();
+  });
+}
+/** Tabelle; Zellen als Text/Zahl oder {v, cls}; onRow(i) macht Zeilen antippbar */
+function table(head, rows, cls, onRow) {
+  const wrap = el('div', 'tbl-wrap'); const tb = el('table', 'tbl ' + (cls || ''));
+  const tr = el('tr'); head.forEach(h => tr.append(el('th', null, h))); const th = el('thead'); th.append(tr);
+  const body = el('tbody');
+  rows.forEach((r, i) => {
+    const row = el('tr');
+    r.forEach(c => row.append(c && typeof c === 'object' ? el('td', c.cls, String(c.v)) : el('td', null, String(c))));
+    if (onRow) { row.classList.add('tap'); row.tabIndex = 0; row.addEventListener('click', () => onRow(i)); row.addEventListener('keydown', e => { if (e.key === 'Enter') onRow(i); }); }
+    body.append(row);
+  });
+  tb.append(th, body); wrap.append(tb); return wrap;
 }
 
 /* =====================================================================================
@@ -1012,13 +1168,15 @@ function apptCard(a, day, showRow) {
 function extraCard(kind, x, day) {
   const isA = kind === 'aemtli';
   const done = isA ? x.done : !!x.erledigt_am;
+  const storno = isA && isStorno(x.done);
   const title = isA ? x.a.was : x.was;
-  const b = btn('card' + (done ? ' done' : ''), null, () => isA ? aemtliDetail(x.a, day) : rampeDetail(x));
+  const b = btn('card' + (storno ? ' storno' : done ? ' done' : ''), null, () => isA ? aemtliDetail(x.a, day) : rampeDetail(x));
   b.style.setProperty('--c', isA ? 'var(--aemtli)' : 'var(--rampe)');
   b.append(el('span', 'bar'));
   const body = el('span', 'body'); body.append(el('span', 't', title));
   const m = el('span', 'm'); m.append(el('span', 'tag ' + kind, isA ? 'Ämtli' : 'Rampe'), el('span', null, '👤 ' + (isA ? werNamen(x.a) : werNamen(x))));
-  if (done) m.append(el('span', null, '✓ ' + (isA ? x.done.erledigt_name : x.erledigt_name)));
+  if (storno) m.append(el('span', null, '✕ storniert · ' + x.done.erledigt_name));
+  else if (done) m.append(el('span', null, '✓ ' + (isA ? x.done.erledigt_name : x.erledigt_name)));
   body.append(m); b.append(body); return b;
 }
 function apptSheet(a) {
@@ -1074,7 +1232,7 @@ function renderMonth(main) {
     cell.append(top);
     if (ae.length || ra.length) {
       const fl = el('span', 'flags');
-      ae.slice(0, 3).forEach(x => { const f = el('i'); f.style.setProperty('--c', x.done ? 'var(--ok)' : 'var(--aemtli)'); fl.append(f); });
+      ae.slice(0, 3).forEach(x => { const f = el('i'); f.style.setProperty('--c', isStorno(x.done) ? 'var(--muted)' : x.done ? 'var(--ok)' : 'var(--aemtli)'); fl.append(f); });
       ra.slice(0, 2).forEach(x => { const f = el('i'); f.style.setProperty('--c', x.erledigt_am ? 'var(--ok)' : 'var(--rampe)'); fl.append(f); });
       cell.append(fl);
     }
@@ -1237,32 +1395,44 @@ function userForm(p) {
 }
 
 /* =====================================================================================
-   Erinnerung (Popup am Fälligkeitstag)
+   Erinnerung beim Öffnen: nicht quittierte Ämtli (bei allen) + heute Fälliges
    ===================================================================================== */
+let lastReminder = 0;
 function showReminder() {
+  if (sheetHost.children.length) return;
   const key = 'pur-reminder-' + S.me.id;
-  if (store(key) === ymd(today())) return;
-  const items = aemtliItems(today(), today()).filter(i => !i.done)
-    .sort((x, y) => werListe(y.a).includes(S.me.id) - werListe(x.a).includes(S.me.id));
-  const rampe = S.db.rampe.filter(r => !r.erledigt_am && r.termin && r.termin === ymd(today()));
-  if (!items.length && !rampe.length) return;
-  openSheet('🔔 Heute fällig', (s, close) => {
-    s.append(el('p', 'hint', cap(dayFmt.format(today()))));
-    const list = el('div', 'list');
-    items.forEach(i => {
-      const c = aemtliCard(i);
-      c.querySelector('.check').onclick = async () => { await toggleAemtli(i); c.replaceWith(aemtliCard({ ...i, done: doneMap.get(i.a.id + '|' + ymd(i.d)) })); };
-      if (werListe(i.a).includes(S.me.id)) c.querySelector('.t').append(el('span', 'tag aemtli', ' Meins'));
-      list.append(c);
-    });
-    rampe.forEach(r => {
-      const c = rampeCard(r); c.querySelector('.t').prepend(el('span', 'tag rampe', 'Rampe'), document.createTextNode(' '));
-      c.querySelector('.check').onclick = async () => { await toggleRampe(r); c.replaceWith(rampeCard(S.db.rampe.find(x => x.id === r.id))); };
-      list.append(c);
-    });
-    s.append(list);
+  const mine = i => werListe(i.a).includes(S.me.id);
+  const late = overdueAemtli().sort((x, y) => mine(y) - mine(x) || x.d - y.d);
+  const hideToday = store(key) === ymd(today());
+  const items = hideToday ? [] : aemtliItems(today(), today()).filter(i => !i.done).sort((x, y) => mine(y) - mine(x));
+  const rampe = hideToday ? [] : S.db.rampe.filter(r => !r.erledigt_am && r.termin && r.termin === ymd(today()));
+  if (!late.length && !items.length && !rampe.length) return;
+  lastReminder = Date.now();
+  openSheet(late.length ? '⚠ Ämtli nicht erledigt' : '🔔 Heute fällig', (s, close) => {
+    const card = (i, isLate) => {
+      const c = aemtliCard(i, isLate, () => c.replaceWith(card({ ...i, done: doneMap.get(i.a.id + '|' + ymd(i.d)) || null }, isLate)));
+      if (mine(i)) c.querySelector('.t').append(el('span', 'tag aemtli', ' Meins'));
+      return c;
+    };
+    if (late.length) {
+      s.append(el('p', 'warnbox', `${late.length === 1 ? 'Ein Ämtli-Termin wurde' : late.length + ' Ämtli-Termine wurden'} nicht innerhalb der Fälligkeit erledigt. Bitte nachträglich abhaken – oder stornieren, wenn bewusst nicht gemacht. Diese Meldung erscheint bei allen, bis jeder Termin quittiert ist.`));
+      s.append(taskList(late.map(i => card(i, true))));
+    }
+    if (items.length || rampe.length) {
+      if (late.length) s.append(sectionTitle('Heute fällig', items.length + rampe.length));
+      s.append(el('p', 'hint', cap(dayFmt.format(today()))));
+      const list = el('div', 'list');
+      items.forEach(i => list.append(card(i, false)));
+      rampe.forEach(r => {
+        const c = rampeCard(r); c.querySelector('.t').prepend(el('span', 'tag rampe', 'Rampe'), document.createTextNode(' '));
+        c.querySelector('.check').onclick = async () => { await toggleRampe(r); c.replaceWith(rampeCard(S.db.rampe.find(x => x.id === r.id))); };
+        list.append(c);
+      });
+      s.append(list);
+    }
     const b = el('div', 'btns');
-    b.append(btn('btn', 'Heute nicht mehr zeigen', () => { store(key, ymd(today())); close(); }), btn('btn primary', 'OK', close));
+    if (items.length || rampe.length) b.append(btn('btn', 'Heute Fälliges ausblenden', () => { store(key, ymd(today())); close(); }));
+    b.append(btn('btn primary', 'OK', close));
     s.append(b);
   });
 }
@@ -1287,7 +1457,12 @@ async function start() {
   loadPlaner().then(render);
   clearInterval(pollTimer); pollTimer = setInterval(poll, POLL_MS);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+// App wieder geöffnet (Handy: aus dem Hintergrund) → neu laden und Meldung erneut zeigen
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !S.me) return;
+  await poll();
+  if (S.loaded && Date.now() - lastReminder > 30 * 60000) showReminder();
+});
 
 (async function boot() {
   LOGO = await inlineLogo();
