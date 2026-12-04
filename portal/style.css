@@ -73,7 +73,7 @@ nav.tabs .badge { position: absolute; top: 6px; left: calc(50% + 6px); min-width
 @media (min-width: 760px) { .fab { right: calc(50% - 360px + 4px); } }
 
 /* ---------- allgemeine Bausteine ---------- */
-main { padding-top: 6px; display: grid; gap: 14px; }
+main { padding-top: 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .seg button { border: 0; background: transparent; padding: 9px 4px; font: 600 15px var(--font-display); letter-spacing: .02em; color: var(--muted); }
 .seg button + button { border-left: 1px solid var(--line); }
@@ -109,7 +109,7 @@ main { padding-top: 6px; display: grid; gap: 14px; }
 .task .visa { font-size: 13px; color: var(--ok); font-weight: 600; }
 
 /* ---------- Kalender ---------- */
-.cal-tools { display: grid; gap: 8px; }
+.cal-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .nav { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 8px; }
 .nav button { height: 44px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; font-size: 22px; }
 .nav .range { text-align: center; font: 600 18px/1.15 var(--font-display); }
@@ -267,3 +267,8 @@ form.f { display: grid; gap: 12px; }
 .tbl td.wide { min-width: 150px; } .tbl td:last-child { min-width: 170px; }
 .cal-chk { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; font-weight: 600; white-space: nowrap; color: var(--aemtli); cursor: pointer; }
 .cal-chk input { width: 18px; height: 18px; margin: 0; accent-color: var(--aemtli); }
+/* Kalender: Zeilen-Filter volle Breite, darunter „Meine Ämtli“ + „Heute“ (kein seitliches Scrollen) */
+.cal-tools .tools { flex-wrap: wrap; }
+.cal-tools .tools select { flex: 1 1 100%; }
+.cal-tools .tools .cal-chk { flex: 1; justify-content: center; }
+.seg button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
