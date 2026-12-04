@@ -286,3 +286,8 @@ form.f { display: grid; gap: 12px; }
 .aemtli-tools select:first-child { flex: 1 1 0; }
 .aemtli-tools select:last-child { flex: 1 1 100%; }
 .user.pk { grid-template-columns: 1fr; }
+/* Passwort anzeigen */
+.pw { position: relative; }
+.pw input { padding-right: 52px; }
+.pw-eye { position: absolute; top: 0; right: 0; bottom: 0; width: 48px; border: 0; background: none; font-size: 20px; display: grid; place-items: center; cursor: pointer; }
+.pw-eye[aria-pressed="true"] { opacity: .8; }
