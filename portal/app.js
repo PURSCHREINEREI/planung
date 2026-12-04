@@ -113,6 +113,8 @@ function supabaseApi() {
       if (bilder.length) await bucket().remove(bilder.map(b => b.pfad));
       ok(await sb.from('aemtli').delete().eq('id', id));
     },
+    trash: (art, id) => api.rpc('papierkorb', { p_art: art, p_id: id, p_rein: true }),
+    restore: (art, id) => api.rpc('papierkorb', { p_art: art, p_id: id, p_rein: false }),
     async tickAemtli(id, datum, on, status = 'erledigt', grund = '') {
       if (on) ok(await sb.from('aemtli_erledigt').insert(status === 'erledigt' ? { aemtli_id: id, datum } : { aemtli_id: id, datum, status, grund }));
       else ok(await sb.from('aemtli_erledigt').delete().eq('aemtli_id', id).eq('datum', datum));
@@ -226,7 +228,7 @@ function demoApi() {
       save(); return clone(r);
     },
     async deleteAemtli(id) {
-      db.aemtli = db.aemtli.filter(x => x.id !== id); db.erledigt = db.erledigt.filter(x => x.aemtli_id !== id);
+      needAdmin(); db.aemtli = db.aemtli.filter(x => x.id !== id); db.erledigt = db.erledigt.filter(x => x.aemtli_id !== id);
       db.bild.filter(b => b.aemtli_id === id).forEach(b => delete db.files[b.pfad]); db.bild = db.bild.filter(b => b.aemtli_id !== id); save();
     },
     async tickAemtli(id, datum, on, status = 'erledigt', grund = '') {
@@ -238,6 +240,11 @@ function demoApi() {
       } else db.erledigt = db.erledigt.filter(e => !(e.aemtli_id === id && e.datum === datum));
       save();
     },
+    async trash(art, id) {
+      const r = db[art].find(x => x.id === id); if (!r) throw new Error('Eintrag nicht gefunden.');
+      Object.assign(r, { geloescht_am: new Date().toISOString(), geloescht_von: me().id, geloescht_name: meName() }); save();
+    },
+    async restore(art, id) { needAdmin(); Object.assign(db[art].find(x => x.id === id), { geloescht_am: null, geloescht_von: null, geloescht_name: null }); save(); },
     async loadErledigt(von, bis) { db = store(KEY) || db; return clone(db.erledigt.filter(e => e.datum >= von && e.datum <= bis)); },
     async saveRampe(r0) {
       await delay();
@@ -249,7 +256,7 @@ function demoApi() {
       save(); return clone(r);
     },
     async deleteRampe(id) {
-      db.rampe = db.rampe.filter(x => x.id !== id);
+      needAdmin(); db.rampe = db.rampe.filter(x => x.id !== id);
       db.bild.filter(b => b.rampe_id === id).forEach(b => delete db.files[b.pfad]); db.bild = db.bild.filter(b => b.rampe_id !== id); save();
     },
     async tickRampe(id, on) {
@@ -311,6 +318,7 @@ const S = {
   cal: { aemtli: store('pur-cal-aemtli') !== false, view: store('pur-view') || 'week', cur: today(), row: store('pur-row') || 'all', back: null },
   planer: { status: 'idle', msg: '', rows: new Map(), cats: new Map(), appts: [], generated: '', hash: '' },
   urls: {},
+  papierkorb: { aemtli: [], rampe: [] },
   loaded: false
 };
 let profById = new Map(), doneMap = new Map();
@@ -328,7 +336,10 @@ const assignable = () => S.db.profil.filter(p => p.aktiv && !p.ist_admin).sort((
 const bilderOf = (kind, id) => S.db.bild.filter(b => b[kind + '_id'] === id);
 
 async function reload() {
-  S.db = await api.loadAll();
+  const all = await api.loadAll();
+  // Gelöschte Einträge liegen im Papierkorb und erscheinen sonst nirgends
+  S.papierkorb = { aemtli: all.aemtli.filter(a => a.geloescht_am), rampe: all.rampe.filter(r => r.geloescht_am) };
+  S.db = { ...all, aemtli: all.aemtli.filter(a => !a.geloescht_am), rampe: all.rampe.filter(r => !r.geloescht_am) };
   indexData();
   S.loaded = true;
   await refreshUrls();
@@ -883,8 +894,8 @@ function aemtliDetail(a, d) {
     const cr = profById.get(a.erstellt_von); s.append(el('p', 'hint', `Erfasst ${cr ? 'von ' + cr.name + ' ' : ''}am ${fmtStamp(a.erstellt_am)}`));
     const b = el('div', 'btns');
     b.append(btn('btn', 'Bearbeiten', () => { close(); aemtliForm(a); }), btn('btn danger', 'Löschen', async () => {
-      if (!(await confirmSheet('Ämtli löschen?', `„${a.was}“ ${a.serie !== 'einmalig' ? 'mit der ganzen Serie und allen Visa ' : ''}endgültig löschen?`, 'Löschen'))) return;
-      close(); await run(async () => { await api.deleteAemtli(a.id, bilderOf('aemtli', a.id)); await reload(); render(); }, 'Gelöscht');
+      if (!(await confirmSheet('Ämtli löschen?', `„${a.was}“ in den Papierkorb verschieben? Es verschwindet für alle. Visa und Fotos bleiben gespeichert – ein Admin kann es wiederherstellen.`, 'In den Papierkorb'))) return;
+      close(); await run(async () => { await api.trash('aemtli', a.id); await reload(); render(); }, 'In den Papierkorb verschoben');
     }));
     s.append(b);
   });
@@ -1117,8 +1128,8 @@ function rampeDetail(r) {
     s.append(btn('big-check' + (r.erledigt_am ? ' on' : ''), r.erledigt_am ? '✓ Erledigt – wieder öffnen' : 'Als erledigt abhaken', async () => { close(); await toggleRampe(r); }));
     const b = el('div', 'btns');
     b.append(btn('btn', 'Bearbeiten', () => { close(); rampeForm(r); }), btn('btn danger', 'Löschen', async () => {
-      if (!(await confirmSheet('Punkt löschen?', `„${r.was}“ endgültig löschen?`, 'Löschen'))) return;
-      close(); await run(async () => { await api.deleteRampe(r.id, bilderOf('rampe', r.id)); await reload(); render(); }, 'Gelöscht');
+      if (!(await confirmSheet('Punkt löschen?', `„${r.was}“ in den Papierkorb verschieben? Er verschwindet für alle. Ein Admin kann ihn wiederherstellen.`, 'In den Papierkorb'))) return;
+      close(); await run(async () => { await api.trash('rampe', r.id); await reload(); render(); }, 'In den Papierkorb verschoben');
     }));
     s.append(b);
   });
@@ -1344,6 +1355,8 @@ function renderAdmin(main) {
     users.append(row);
   });
   main.append(users);
+  renderPapierkorb(main);
+  renderBackup(main);
 
   const fp = el('div', 'panel'); fp.append(el('h3', null, 'Firmenpasswort'));
   fp.append(el('p', 'hint', 'Gilt für alle normalen Benutzer. Admin-Konten haben ein eigenes Passwort. Bereits angemeldete Handys bleiben angemeldet.'));
@@ -1372,6 +1385,60 @@ function renderAdmin(main) {
   f3.append(field('Neues Passwort (mind. 8 Zeichen)', npw), btn('btn primary', 'Passwort ändern', null, 'submit'));
   f3.addEventListener('submit', async e => { e.preventDefault(); await run(() => api.changeOwnPassword(npw.value), 'Passwort geändert'); npw.value = ''; });
   op.append(f3); main.append(op);
+}
+
+/* -------- Papierkorb (Admin) -------- */
+function renderPapierkorb(main) {
+  const pk = el('div', 'panel');
+  const items = [...S.papierkorb.aemtli.map(x => ({ art: 'aemtli', x })), ...S.papierkorb.rampe.map(x => ({ art: 'rampe', x }))]
+    .sort((p, q) => q.x.geloescht_am.localeCompare(p.x.geloescht_am));
+  pk.append(el('h3', null, `🗑 Papierkorb (${items.length})`));
+  pk.append(el('p', 'hint', 'Gelöschte Ämtli und Rampen-Punkte. Wiederherstellen bringt sie mit allen Visa und Fotos zurück. Endgültig löschen ist nicht rückgängig zu machen.'));
+  if (!items.length) pk.append(el('div', 'empty', 'Der Papierkorb ist leer.'));
+  items.forEach(({ art, x }) => {
+    const row = el('div', 'user pk');
+    const info = el('div');
+    const t = el('div', 'nm'); t.append(el('span', 'tag ' + art, art === 'aemtli' ? 'Ämtli' : 'Rampe'), document.createTextNode(' ' + x.was));
+    info.append(t, el('div', 'un', `gelöscht von ${x.geloescht_name || '—'} · ${fmtStamp(x.geloescht_am)}`));
+    const acts = el('div', 'row-actions');
+    acts.append(btn('btn small primary', 'Wiederherstellen', async () => {
+      await run(async () => { await api.restore(art, x.id); await reload(); render(); }, 'Wiederhergestellt');
+    }), btn('btn small danger', 'Endgültig', async () => {
+      if (!(await confirmSheet('Endgültig löschen?', `„${x.was}“ ${art === 'aemtli' ? 'mit allen Visa ' : ''}und Fotos endgültig löschen? Das kann nicht rückgängig gemacht werden (ausser aus einem Backup).`, 'Endgültig löschen'))) return;
+      const bilder = S.db.bild.filter(b => b[art + '_id'] === x.id);
+      await run(async () => { art === 'aemtli' ? await api.deleteAemtli(x.id, bilder) : await api.deleteRampe(x.id, bilder); await reload(); render(); }, 'Endgültig gelöscht');
+    }));
+    row.append(info, acts); pk.append(row);
+  });
+  main.append(pk);
+}
+
+/* -------- Backup (Admin) -------- */
+function renderBackup(main) {
+  const bp = el('div', 'panel'); bp.append(el('h3', null, '💾 Backup'));
+  const last = store('pur-last-backup');
+  const alt = !last || (Date.now() - new Date(last)) > 31 * 864e5;
+  bp.append(el('p', 'hint', 'Lädt eine Sicherungsdatei mit allen Benutzern, Ämtli, Visa, Rampen-Punkten und dem Papierkorb herunter (ohne Fotos und ohne Passwörter). Empfehlung: einmal pro Monat auf dem Server ablegen.'));
+  bp.append(el('p', alt ? 'warnbox' : 'hint', last ? `Letztes Backup auf diesem Gerät: ${fmtStamp(last)}` : 'Auf diesem Gerät wurde noch kein Backup erstellt.'));
+  const b = btn('btn primary wide', '⬇ Backup herunterladen', async () => {
+    b.disabled = true; b.textContent = 'Backup wird erstellt …';
+    try {
+      const all = await api.loadAll();
+      const erledigt = await api.loadErledigt('1900-01-01', '2999-12-31');
+      const daten = {
+        art: 'PUR Portal Backup', version: 1, erstellt: new Date().toISOString(), erstellt_von: S.me.name,
+        profil: all.profil, aemtli: all.aemtli, aemtli_erledigt: erledigt, rampe: all.rampe, bild: all.bild
+      };
+      const blob = new Blob([JSON.stringify(daten, null, 1)], { type: 'application/json' });
+      const a = el('a'); a.href = URL.createObjectURL(blob); a.download = `PUR-Portal-Backup ${ymd(new Date())}.json`;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      store('pur-last-backup', new Date().toISOString());
+      toast(`Backup erstellt: ${all.aemtli.length} Ämtli, ${erledigt.length} Visa, ${all.rampe.length} Rampen-Punkte`);
+      render();
+    } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = '⬇ Backup herunterladen'; }
+  });
+  bp.append(b);
+  main.append(bp);
 }
 
 function userForm(p) {
