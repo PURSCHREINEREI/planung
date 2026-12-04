@@ -606,7 +606,21 @@ function imageField(existing) {
 }
 
 /* ---------- Formular-Bausteine ---------- */
-function field(label, input) { const l = el('label', 'fld'); l.append(el('span', null, label), input); return l; }
+function field(label, input) { const l = el('label', 'fld'); l.append(el('span', null, label), input.type === 'password' ? pwToggle(input) : input); return l; }
+/** Passwortfeld mit Knopf „anzeigen/verbergen“ */
+function pwToggle(input) {
+  const w = el('div', 'pw');
+  const b = btn('pw-eye', '👁', e => {
+    e.preventDefault();
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    b.textContent = show ? '🙈' : '👁';
+    b.setAttribute('aria-pressed', String(show)); b.setAttribute('aria-label', show ? 'Passwort verbergen' : 'Passwort anzeigen');
+    input.focus();
+  });
+  b.setAttribute('aria-label', 'Passwort anzeigen'); b.setAttribute('aria-pressed', 'false'); b.title = 'Passwort anzeigen/verbergen';
+  w.append(input, b); return w;
+}
 function textInput(value, opts = {}) { const i = el('input'); i.type = opts.type || 'text'; i.value = value ?? ''; Object.assign(i, opts.props || {}); return i; }
 function textArea(value) { const t = el('textarea'); t.value = value ?? ''; t.rows = 3; return t; }
 /** Mehrfachauswahl Personen (Ämtli und Rampensitzung) */
