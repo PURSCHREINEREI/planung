@@ -265,3 +265,5 @@ form.f { display: grid; gap: 12px; }
 .tbl tr.tap { cursor: pointer; }
 .tbl tr.tap:hover td { background: var(--bg); }
 .tbl td.wide { min-width: 150px; } .tbl td:last-child { min-width: 170px; }
+.cal-chk { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; font-weight: 600; white-space: nowrap; color: var(--aemtli); cursor: pointer; }
+.cal-chk input { width: 18px; height: 18px; margin: 0; accent-color: var(--aemtli); }
