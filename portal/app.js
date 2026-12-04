@@ -305,6 +305,7 @@ const S = {
   tab: store('pur-tab') || 'aemtli',
   aemtliFilter: store('pur-aemtli-filter') || 'alle',   // 'alle' | 'none' | Profil-ID
   aemtliView: 'offen',
+  aemtliOrt: store('pur-aemtli-ort') || 'alle',   // 'alle' | Ort (Feld „Wo“)
   rampeFilter: store('pur-rampe-filter') || 'alle',   // 'alle' | Profil-ID
   rampeView: 'offen',   // 'neu' | 'offen' | 'erledigt'
   cal: { aemtli: store('pur-cal-aemtli') !== false, view: store('pur-view') || 'week', cur: today(), row: store('pur-row') || 'all', back: null },
@@ -413,6 +414,18 @@ function personFilter() {
   else if (v === 'liste' || (v !== 'alle' && v !== 'none' && !profById.has(v))) S.aemtliFilter = 'alle';
   const f = S.aemtliFilter;
   return f === 'alle' ? null : f === 'none' ? (a => !werListe(a).length) : (a => werListe(a).includes(f));
+}
+/** Alle Orte (Feld „Wo“) der Ämtli, sortiert */
+const aemtliOrte = () => [...new Set(S.db.aemtli.map(a => (a.wo || '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'de'));
+const ortPasst = (a, ort) => ort === 'alle' || (ort === '' ? !(a.wo || '').trim() : (a.wo || '').trim() === ort);
+function ortSelect(value, onChange) {
+  const o = el('select'); o.setAttribute('aria-label', 'Ort filtern');
+  o.append(new Option('Alle Orte', 'alle'));
+  aemtliOrte().forEach(w => o.append(new Option('📍 ' + w, w)));
+  if (S.db.aemtli.some(a => !(a.wo || '').trim())) o.append(new Option('Ohne Ort', ''));
+  o.value = [...o.options].some(x => x.value === value) ? value : 'alle';
+  o.addEventListener('change', () => onChange(o.value));
+  return o;
 }
 function overdueAemtli(filterFn) { const t = today(); return aemtliItems(addDays(t, -60), addDays(t, -1), filterFn).filter(i => !i.done); }
 
@@ -723,7 +736,10 @@ function openMeSheet() {
    Ämtli
    ===================================================================================== */
 function renderAemtli(main) {
-  const t = today(); const f = personFilter();
+  const t = today(); const pf = personFilter();
+  if (S.aemtliOrt !== 'alle' && S.aemtliOrt !== '' && !aemtliOrte().includes(S.aemtliOrt)) S.aemtliOrt = 'alle';
+  const ort = S.aemtliOrt;
+  const f = pf || ort !== 'alle' ? (a => (!pf || pf(a)) && ortPasst(a, ort)) : null;
   main.append(el('h2', 'title', 'Ämtli'));
 
   // Person wählen (wie Zeilen-Filter im Kalender)
@@ -734,7 +750,9 @@ function renderAemtli(main) {
   if (!assignable().some(p => p.id === S.aemtliFilter) && S.aemtliFilter !== 'none') S.aemtliFilter = 'alle';
   sel.value = S.aemtliFilter;
   sel.addEventListener('change', () => { S.aemtliFilter = sel.value; store('pur-aemtli-filter', sel.value); render(); });
-  tools.append(sel, btn('today', '📊 Auswertung', () => openAuswertung())); main.append(tools);
+  const ortSel = ortSelect(ort, v => { S.aemtliOrt = v; store('pur-aemtli-ort', v); render(); });
+  tools.classList.add('aemtli-tools');
+  tools.append(sel, btn('today', '📊 Auswertung', () => openAuswertung()), ortSel); main.append(tools);
 
   // Überfällig: jeder nicht quittierte Termin einzeln (abhaken oder stornieren)
   const late = overdueAemtli(f);
@@ -767,7 +785,7 @@ function renderAemtli(main) {
 
   if (late.length) {
     main.append(sectionTitle('Überfällig – nicht quittiert', late.length, true));
-    main.append(el('p', 'hint', 'Nachträglich abhaken – oder „Storno“, wenn bewusst nicht gemacht.'));
+    main.append(el('p', 'hint', 'Grüner Haken = nachträglich erledigt, rotes ✕ = storniert (bewusst nicht gemacht).'));
     main.append(taskList(late.map(i => aemtliCard(i, true))));
   }
 
@@ -808,7 +826,7 @@ function aemtliCard(item, late, onChange) {
   card.append(chk, body);
   if (!done && !future) {
     card.classList.add('has-x');
-    const x = btn('xbtn', 'Storno', () => after(stornoAemtli(item)));
+    const x = btn('xbtn', null, () => after(stornoAemtli(item))); x.append(el('i', null, '✕'));
     x.setAttribute('aria-label', 'Stornieren – bewusst nicht gemacht'); card.append(x);
   }
   return card;
@@ -856,8 +874,8 @@ function aemtliDetail(a, d) {
       if (isStorno(done)) s.append(el('div', 'visa-box storno', `✕ Storniert von ${done.erledigt_name} am ${fmtStamp(done.erledigt_am)}${done.grund ? ' – Grund: ' + done.grund : ''}`));
       else if (done) s.append(el('div', 'visa-box', `✓ Erledigt von ${done.erledigt_name} am ${fmtStamp(done.erledigt_am)}`));
       if (d <= today()) {
-        s.append(btn('big-check' + (done ? ' on' : '') + (isStorno(done) ? ' storno' : ''), isStorno(done) ? '✕ Storniert – wieder öffnen' : done ? '✓ Erledigt – wieder öffnen' : 'Als erledigt abhaken', async () => { close(); await toggleAemtli({ a, d, done }); }));
-        if (!done) s.append(btn('btn wide', 'Stornieren – bewusst nicht gemacht', async () => { close(); await stornoAemtli({ a, d }); }));
+        s.append(btn('big-check' + (done ? ' on' : '') + (isStorno(done) ? ' storno' : ''), isStorno(done) ? '✕ Storniert – wieder öffnen' : done ? '✓ Erledigt – wieder öffnen' : '✓ Als erledigt abhaken', async () => { close(); await toggleAemtli({ a, d, done }); }));
+        if (!done) s.append(btn('btn danger wide', '✕ Stornieren – bewusst nicht gemacht', async () => { close(); await stornoAemtli({ a, d }); }));
       } else s.append(el('p', 'hint', 'Kann am Fälligkeitstag abgehakt werden.'));
     } else {
       const n = nextOccurrence(a, today()); s.append(el('p', 'hint', n ? 'Nächster Termin: ' + relDay(n) + ', ' + fmtDate(n) : 'Keine weiteren Termine.'));
@@ -925,6 +943,7 @@ function openAuswertung() {
     const person = el('select'); person.append(new Option('Alle Personen', 'alle'), new Option('Nicht zugeteilt', 'none'));
     assignable().forEach(p => person.append(new Option(p.name, p.id)));
     person.value = [...person.options].some(o => o.value === st.person) ? st.person : 'alle';
+    const ortSel = ortSelect(S.aemtliOrt, () => draw());
     const status = el('select'); status.append(new Option('Alle Status', 'alle'));
     Object.entries(AW_STATUS).forEach(([k, v]) => status.append(new Option(v, k)));
     const von = textInput(st.von, { type: 'date' }), bis = textInput(st.bis, { type: 'date', props: { max: ymd(t) } });
@@ -932,7 +951,7 @@ function openAuswertung() {
     [['4 Wochen', 28], ['3 Monate', 91], ['12 Monate', 365], ['Alles', null]].forEach(([l, n]) => quick.append(btn('chip', l, () => {
       von.value = n ? [ymd(addDays(t, -n)), first].sort()[1] : first; bis.value = ymd(t); load();
     })));
-    ctl.append(field('Person', person), field('Status', status), field('Von', von), field('Bis', bis));
+    ctl.append(field('Person', person), field('Ort', ortSel), field('Status', status), el('span'), field('Von', von), field('Bis', bis));
     const out = el('div', 'aw-out', 'Laden …');
     s.append(ctl, quick, out);
 
@@ -955,7 +974,7 @@ function openAuswertung() {
     }
     function filtered(withStatus) {
       const p = person.value;
-      return rows.filter(r => (p === 'alle' || (p === 'none' ? !werListe(r.a).length : werListe(r.a).includes(p)))
+      return rows.filter(r => (p === 'alle' || (p === 'none' ? !werListe(r.a).length : werListe(r.a).includes(p))) && ortPasst(r.a, ortSel.value)
         && (!withStatus || status.value === 'alle' || r.st === status.value));
     }
     function draw() {
