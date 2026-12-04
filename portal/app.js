@@ -307,7 +307,7 @@ const S = {
   aemtliView: 'offen',
   rampeFilter: store('pur-rampe-filter') || 'alle',   // 'alle' | Profil-ID
   rampeView: 'offen',   // 'neu' | 'offen' | 'erledigt'
-  cal: { view: store('pur-view') || 'week', cur: today(), row: store('pur-row') || 'all', back: null },
+  cal: { aemtli: store('pur-cal-aemtli') !== false, view: store('pur-view') || 'week', cur: today(), row: store('pur-row') || 'all', back: null },
   planer: { status: 'idle', msg: '', rows: new Map(), cats: new Map(), appts: [], generated: '', hash: '' },
   urls: {},
   loaded: false
@@ -1138,8 +1138,8 @@ function rowFilterPerson() {
 }
 function extrasOn(day) {
   const person = rowFilterPerson();
-  const fa = person ? (a => werListe(a).includes(person.id)) : null;
-  const ae = aemtliItems(day, day, fa);
+  // Ämtli: nur die eigenen (sonst unübersichtlich), per Haken ein-/ausblendbar
+  const ae = S.cal.aemtli ? aemtliItems(day, day, a => werListe(a).includes(S.me.id)) : [];
   const ra = S.db.rampe.filter(r => r.termin && sameDay(pd(r.termin), day) && (!person || werListe(r).includes(person.id)));
   return { ae, ra };
 }
@@ -1276,7 +1276,10 @@ function renderKalender(main) {
   sel.value = S.planer.rows.has(S.cal.row) ? S.cal.row : 'all';
   sel.addEventListener('change', () => { S.cal.row = sel.value; store('pur-row', sel.value); render(); });
   const td = btn('today', 'Heute', () => { S.cal.cur = today(); render(); window.scrollTo(0, 0); });
-  t2.append(sel, td);
+  const chk = el('label', 'cal-chk'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = S.cal.aemtli;
+  cb.addEventListener('change', () => { S.cal.aemtli = cb.checked; store('pur-cal-aemtli', cb.checked); render(); });
+  chk.append(cb, el('span', null, 'Meine Ämtli')); chk.title = 'Eigene Ämtli im Kalender ein-/ausblenden';
+  t2.append(sel, chk, td);
   tools.append(seg, nav, t2);
   main.append(tools);
 
@@ -1404,7 +1407,7 @@ function showReminder() {
   const mine = i => werListe(i.a).includes(S.me.id);
   const late = overdueAemtli().sort((x, y) => mine(y) - mine(x) || x.d - y.d);
   const hideToday = store(key) === ymd(today());
-  const items = hideToday ? [] : aemtliItems(today(), today()).filter(i => !i.done).sort((x, y) => mine(y) - mine(x));
+  const items = [];   // Ämtli erst ab dem Tag nach der Fälligkeit melden (als „nicht erledigt“)
   const rampe = hideToday ? [] : S.db.rampe.filter(r => !r.erledigt_am && r.termin && r.termin === ymd(today()));
   if (!late.length && !items.length && !rampe.length) return;
   lastReminder = Date.now();
@@ -1431,7 +1434,7 @@ function showReminder() {
       s.append(list);
     }
     const b = el('div', 'btns');
-    if (items.length || rampe.length) b.append(btn('btn', 'Heute Fälliges ausblenden', () => { store(key, ymd(today())); close(); }));
+    if (rampe.length) b.append(btn('btn', 'Heute Fälliges ausblenden', () => { store(key, ymd(today())); close(); }));
     b.append(btn('btn primary', 'OK', close));
     s.append(b);
   });
