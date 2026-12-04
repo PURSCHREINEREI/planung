@@ -340,7 +340,7 @@ async function refreshUrls() {
 /* =====================================================================================
    Ämtli: Serien berechnen
    ===================================================================================== */
-const SERIE = { einmalig: 'Einmalig', taeglich: 'Täglich (Mo–Fr)', woechentlich: 'Wöchentlich', zweiwoechentlich: 'Alle 2 Wochen', monatlich: 'Monatlich' };
+const SERIE = { einmalig: 'Einmalig', taeglich: 'Täglich (Mo–Fr)', woechentlich: 'Wöchentlich', zweiwoechentlich: 'Alle 2 Wochen', monatlich: 'Monatlich', jaehrlich: 'Jährlich' };
 
 function occurrences(a, from, to) {
   const out = [];
@@ -371,6 +371,14 @@ function occurrences(a, from, to) {
       }
       break;
     }
+    case 'jaehrlich': {   // gleicher Tag und Monat wie das Startdatum (29.2. → 28.2. in Nicht-Schaltjahren)
+      const day = start.getDate(), mo = start.getMonth();
+      for (let y = Math.max(start.getFullYear(), lo.getFullYear()); y <= hi.getFullYear(); y++) {
+        const d = new Date(y, mo, Math.min(day, new Date(y, mo + 1, 0).getDate()));
+        if (d >= lo && d <= hi) out.push(d);
+      }
+      break;
+    }
   }
   return out;
 }
@@ -385,6 +393,7 @@ function serieText(a) {
     case 'woechentlich': t = `Wöchentlich am ${wdFmt.format(s)}`; break;
     case 'zweiwoechentlich': t = `Alle 2 Wochen am ${wdFmt.format(s)}`; break;
     case 'monatlich': t = `Monatlich am ${s.getDate()}.`; break;
+    case 'jaehrlich': t = `Jährlich am ${s.getDate()}. ${new Intl.DateTimeFormat('de-CH', { month: 'long' }).format(s)}`; break;
   }
   return `${t}, ab ${fmtDate(s)}${a.end_datum ? ' bis ' + fmtDate(pd(a.end_datum)) : ''}`;
 }
