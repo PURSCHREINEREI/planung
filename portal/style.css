@@ -285,3 +285,4 @@ form.f { display: grid; gap: 12px; }
 .aemtli-tools { flex-wrap: wrap; }
 .aemtli-tools select:first-child { flex: 1 1 0; }
 .aemtli-tools select:last-child { flex: 1 1 100%; }
+.user.pk { grid-template-columns: 1fr; }
