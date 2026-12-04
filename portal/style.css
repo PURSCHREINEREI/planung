@@ -272,3 +272,16 @@ form.f { display: grid; gap: 12px; }
 .cal-tools .tools select { flex: 1 1 100%; }
 .cal-tools .tools .cal-chk { flex: 1; justify-content: center; }
 .seg button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Erledigt = grüner Haken, Storno = rotes Kreuz (Ämtli und Rampe) */
+.check i { border-color: var(--ok); color: var(--ok); background: var(--surface); }
+.task.done .check i { background: var(--ok); border-color: var(--ok); color: #fff; }
+.check:disabled i { border-color: var(--muted); color: var(--muted); }
+.task.has-x { grid-template-columns: 56px 1fr 52px; }
+.xbtn { align-self: stretch; margin: 0; height: auto; padding: 0; border: 0; border-radius: 0; background: none; display: grid; place-items: center; }
+.xbtn i { width: 32px; height: 32px; border-radius: 50%; border: 2.5px solid var(--error); color: var(--error); background: var(--surface); display: grid; place-items: center; font-style: normal; font-weight: 800; font-size: 16px; }
+.task.storno .check i { background: var(--error); border-color: var(--error); color: #fff; }
+.big-check.storno.on { background: var(--error); border-color: var(--error); color: #fff; }
+.aemtli-tools { flex-wrap: wrap; }
+.aemtli-tools select:first-child { flex: 1 1 0; }
+.aemtli-tools select:last-child { flex: 1 1 100%; }
