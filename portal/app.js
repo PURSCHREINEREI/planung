@@ -234,7 +234,6 @@ function demoApi() {
     async tickAemtli(id, datum, on, status = 'erledigt', grund = '') {
       await delay();
       if (on) {
-        if (datum > ymd(today())) throw new Error('Ämtli können erst am Fälligkeitstag abgehakt werden.');
         if (db.erledigt.some(e => e.aemtli_id === id && e.datum === datum)) return;
         db.erledigt.push({ aemtli_id: id, datum, erledigt_von: me().id, erledigt_name: meName(), erledigt_am: new Date().toISOString(), status, grund });
       } else db.erledigt = db.erledigt.filter(e => !(e.aemtli_id === id && e.datum === datum));
@@ -782,9 +781,9 @@ function renderAemtli(main) {
   // Überfällig: jeder nicht quittierte Termin einzeln (abhaken oder stornieren)
   const late = overdueAemtli(f);
   const heute = aemtliItems(t, t, f).filter(i => !i.done);
-  // Erledigt: letzte 30 Tage, neueste zuerst
+  // Erledigt: letzte 30 Tage + im Voraus quittierte Termine, neueste zuerst
   const von = addDays(t, -30);
-  const done = aemtliItems(von, t, f).filter(i => i.done)
+  const done = aemtliItems(von, addDays(t, 400), f).filter(i => i.done)
     .sort((x, y) => y.d - x.d || y.done.erledigt_am.localeCompare(x.done.erledigt_am));
 
   const seg = el('div', 'seg'); seg.setAttribute('role', 'group');
@@ -798,7 +797,7 @@ function renderAemtli(main) {
 
   if (S.aemtliView === 'erledigt') {
     if (!done.length) { main.append(el('div', 'empty-big', 'In den letzten 30 Tagen nichts erledigt.')); return; }
-    main.append(el('p', 'hint', 'Letzte 30 Tage, inkl. stornierte Termine. Ältere Termine: „📊 Auswertung“.'));
+    main.append(el('p', 'hint', 'Letzte 30 Tage und im Voraus quittierte Termine, inkl. stornierte. Ältere Termine: „📊 Auswertung“.'));
     let cur = null, list = null;
     done.forEach(i => {
       const k = ymd(i.d);
@@ -819,7 +818,7 @@ function renderAemtli(main) {
 
   // Demnächst: pro Ämtli der nächste Termin nach heute (auch weiter weg, damit jedes Ämtli erreichbar bleibt)
   const next = S.db.aemtli.filter(a => !f || f(a))
-    .map(a => ({ a, d: nextOccurrence(a, addDays(t, 1)), done: null }))
+    .map(a => { const d = nextOccurrence(a, addDays(t, 1)); return { a, d, done: d ? doneMap.get(a.id + '|' + ymd(d)) || null : null }; })
     .filter(i => i.d).sort((x, y) => x.d - y.d || x.a.was.localeCompare(y.a.was, 'de'));
   main.append(sectionTitle('Demnächst', next.length));
   main.append(next.length ? taskList(next.map(i => aemtliCard(i))) : el('div', 'empty', 'Nichts geplant.'));
@@ -832,11 +831,10 @@ function aemtliCard(item, late, onChange) {
   const { a, d, done } = item;
   const storno = isStorno(done);
   const card = el('div', 'task' + (storno ? ' storno' : done ? ' done' : '') + (late && !done ? ' late' : ''));
-  const future = d > today();
   const after = async p => { if (await p && onChange) onChange(); };
   const chk = btn('check', null, () => after(toggleAemtli(item)));
-  chk.append(el('i', null, storno ? '✕' : '✓')); chk.disabled = future;
-  chk.setAttribute('aria-label', future ? 'Erst am Fälligkeitstag abhakbar' : done ? 'Wieder als offen markieren' : 'Als erledigt abhaken');
+  chk.append(el('i', null, storno ? '✕' : '✓'));
+  chk.setAttribute('aria-label', done ? 'Wieder als offen markieren' : 'Als erledigt abhaken');
   const body = btn('body', null, () => aemtliDetail(a, d));
   body.append(el('span', 't', a.was));
   const m = el('span', 'm');
@@ -849,7 +847,7 @@ function aemtliCard(item, late, onChange) {
   if (storno) body.append(el('span', 'visa storno', `✕ Storniert · ${done.erledigt_name} · ${fmtStamp(done.erledigt_am)}${done.grund ? ' · „' + done.grund + '“' : ''}`));
   else if (done) body.append(el('span', 'visa', `✓ ${done.erledigt_name} · ${fmtStamp(done.erledigt_am)}`));
   card.append(chk, body);
-  if (!done && !future) {
+  if (!done) {
     card.classList.add('has-x');
     const x = btn('xbtn', null, () => after(stornoAemtli(item))); x.append(el('i', null, '✕'));
     x.setAttribute('aria-label', 'Stornieren – bewusst nicht gemacht'); card.append(x);
@@ -898,10 +896,8 @@ function aemtliDetail(a, d) {
       const done = doneMap.get(a.id + '|' + ymd(d));
       if (isStorno(done)) s.append(el('div', 'visa-box storno', `✕ Storniert von ${done.erledigt_name} am ${fmtStamp(done.erledigt_am)}${done.grund ? ' – Grund: ' + done.grund : ''}`));
       else if (done) s.append(el('div', 'visa-box', `✓ Erledigt von ${done.erledigt_name} am ${fmtStamp(done.erledigt_am)}`));
-      if (d <= today()) {
-        s.append(btn('big-check' + (done ? ' on' : '') + (isStorno(done) ? ' storno' : ''), isStorno(done) ? '✕ Storniert – wieder öffnen' : done ? '✓ Erledigt – wieder öffnen' : '✓ Als erledigt abhaken', async () => { close(); await toggleAemtli({ a, d, done }); }));
-        if (!done) s.append(btn('btn danger wide', '✕ Stornieren – bewusst nicht gemacht', async () => { close(); await stornoAemtli({ a, d }); }));
-      } else s.append(el('p', 'hint', 'Kann am Fälligkeitstag abgehakt werden.'));
+      s.append(btn('big-check' + (done ? ' on' : '') + (isStorno(done) ? ' storno' : ''), isStorno(done) ? '✕ Storniert – wieder öffnen' : done ? '✓ Erledigt – wieder öffnen' : '✓ Als erledigt abhaken', async () => { close(); await toggleAemtli({ a, d, done }); }));
+      if (!done) s.append(btn('btn danger wide', '✕ Stornieren – bewusst nicht gemacht', async () => { close(); await stornoAemtli({ a, d }); }));
     } else {
       const n = nextOccurrence(a, today()); s.append(el('p', 'hint', n ? 'Nächster Termin: ' + relDay(n) + ', ' + fmtDate(n) : 'Keine weiteren Termine.'));
     }
