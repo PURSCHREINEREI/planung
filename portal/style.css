@@ -40,11 +40,11 @@ header.top {
   margin-inline: calc(-1 * max(14px, env(safe-area-inset-left, 0px))) calc(-1 * max(14px, env(safe-area-inset-right, 0px)));
   padding: 8px max(14px, env(safe-area-inset-right, 0px)) 8px max(14px, env(safe-area-inset-left, 0px));
 }
-.top-inner { max-width: 720px; margin: 0 auto; display: grid; gap: 8px; }
-.brandline { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.top-inner { max-width: 720px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.brandline { display: flex; align-items: center; gap: 10px; min-height: 40px; min-width: 0; }
 .logo { height: 20px; width: auto; color: var(--ink); flex: none; display: block; }
 .brandname { font: 600 17px/1 var(--font-display); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
-.me { margin-left: auto; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 20px; padding: 4px 10px 4px 4px; font-size: 14px; max-width: 50%; }
+.me { margin-left: auto; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 20px; padding: 4px 10px 4px 4px; font-size: 14px; max-width: 50%; min-width: 0; }
 .me .av { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font: 700 13px var(--font-display); text-transform: uppercase; flex: none; }
 .me .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .demo-banner { background: var(--warn); color: #fff; text-align: center; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; }
@@ -57,9 +57,13 @@ nav.tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; background: var(--surface); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
-nav.tabs .in { max-width: 720px; margin: 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: var(--nav-h); }
+nav.tabs .in { max-width: 720px; margin: 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: var(--nav-h); }
 nav.tabs button { border: 0; background: none; display: grid; place-items: center; align-content: center; gap: 2px; color: var(--muted); font: 600 13px var(--font-display); letter-spacing: .03em; position: relative; }
 nav.tabs button svg { width: 24px; height: 24px; }
+nav.tabs button { min-width: 0; padding: 0 2px; }
+nav.tabs button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Schmale Handys (z.B. 320 px) mit 4 Reitern (Admin): Schrift etwas kleiner, kein seitliches Scrollen */
+@media (max-width: 370px) { nav.tabs button { font-size: 11px; letter-spacing: 0; } }
 nav.tabs button[aria-current="page"] { color: var(--accent); }
 nav.tabs button[aria-current="page"]::before { content: ""; position: absolute; top: 0; left: 25%; right: 25%; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
 nav.tabs .badge { position: absolute; top: 6px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--error); color: #fff; font: 700 11px/18px var(--font-body); }
