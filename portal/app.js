@@ -39,6 +39,12 @@ function relDay(d) {
   if (diff === 0) return 'Heute'; if (diff === 1) return 'Morgen'; if (diff === -1) return 'Gestern';
   return cap(dayShort.format(d));
 }
+const wdShort = new Intl.DateTimeFormat('de-CH', { weekday: 'short' });
+/** Fälligkeit auf der Ämtli-Karte, z.B. „📅 Fällig Fr. 11.12.2026“ bzw. „📅 Fällig Morgen, Do. 10.12.2026“ */
+function faelligText(d) {
+  const r = relDay(d), datum = cap(wdShort.format(d)) + ' ' + fmtDate(d);
+  return '📅 Fällig ' + (/^(Heute|Morgen|Gestern)$/.test(r) ? r + ', ' + datum : datum);
+}
 function store(key, val) { try { if (val === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(val)); } catch (e) { return null; } }
 
 let toastTimer;
@@ -840,7 +846,7 @@ function aemtliCard(item, late, onChange) {
   const m = el('span', 'm');
   m.append(el('span', werListe(a).length ? null : 'tag', '👤 ' + werNamen(a)));
   if (a.wo) m.append(el('span', null, '📍 ' + a.wo));
-  m.append(el('span', late && !done ? 'bad' : null, relDay(d)));
+  m.append(el('span', late && !done ? 'bad' : null, faelligText(d)));
   if (a.serie !== 'einmalig') m.append(el('span', 'tag', SERIE[a.serie]));
   const nb = bilderOf('aemtli', a.id).length; if (nb) m.append(el('span', null, '📷 ' + nb));
   body.append(m);
