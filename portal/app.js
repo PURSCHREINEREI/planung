@@ -539,17 +539,42 @@ function confirmSheet(title, text, okText = 'Ja', danger = true) {
   });
 }
 
-function lightbox(src) {
-  const lb = el('div', 'lightbox'); const img = el('img'); img.src = src; img.alt = '';
-  const x = btn(null, '✕', () => lb.remove()); x.setAttribute('aria-label', 'Schliessen');
-  lb.append(img, x); lb.addEventListener('click', e => { if (e.target === lb) lb.remove(); });
+/** Bildansicht: mehrere Bilder, mit Wischen oder Pfeilen nach links/rechts blättern */
+function lightbox(srcs, start = 0) {
+  if (!Array.isArray(srcs)) srcs = [srcs];
+  const lb = el('div', 'lightbox'); const strip = el('div', 'lb-strip');
+  srcs.forEach(src => { const s = el('div', 'lb-slide'); const img = el('img'); img.src = src; img.alt = ''; s.append(img); strip.append(s); });
+  const close = () => { lb.remove(); window.removeEventListener('keydown', onKey, true); };
+  const x = btn('lb-close', '✕', close); x.setAttribute('aria-label', 'Schliessen');
+  lb.append(strip, x);
+  const cur = () => Math.round(strip.scrollLeft / (strip.clientWidth || 1));
+  const go = i => strip.scrollTo({ left: Math.max(0, Math.min(srcs.length - 1, i)) * strip.clientWidth, behavior: 'smooth' });
+  if (srcs.length > 1) {
+    const prev = btn('lb-nav prev', '‹', () => go(cur() - 1)); prev.setAttribute('aria-label', 'Vorheriges Bild');
+    const next = btn('lb-nav next', '›', () => go(cur() + 1)); next.setAttribute('aria-label', 'Nächstes Bild');
+    const nr = el('div', 'lb-count');
+    const upd = () => { const i = cur(); nr.textContent = `${i + 1} / ${srcs.length}`; prev.hidden = i === 0; next.hidden = i === srcs.length - 1; };
+    strip.addEventListener('scroll', upd, { passive: true });
+    lb.append(prev, next, nr); requestAnimationFrame(upd);
+  }
+  strip.addEventListener('click', e => { if (e.target.classList.contains('lb-slide')) close(); });
+  const onKey = e => {   // Tasten nur für die Bildansicht (Esc schliesst nicht auch das Fenster dahinter)
+    if (!['Escape', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (e.key === 'Escape') close(); else go(cur() + (e.key === 'ArrowLeft' ? -1 : 1));
+  };
+  window.addEventListener('keydown', onKey, true);
   document.body.append(lb);
+  strip.scrollLeft = start * strip.clientWidth;
 }
 
 function picGrid(bilder) {
   const g = el('div', 'pics');
   bilder.forEach(b => {
-    const p = btn('pic', null, () => S.urls[b.pfad] && lightbox(S.urls[b.pfad]));
+    const p = btn('pic', null, () => {
+      const da = bilder.filter(x => S.urls[x.pfad]); const i = da.indexOf(b);
+      if (i >= 0) lightbox(da.map(x => S.urls[x.pfad]), i);
+    });
     const img = el('img'); img.alt = 'Bild'; img.loading = 'lazy'; if (S.urls[b.pfad]) img.src = S.urls[b.pfad];
     p.append(img); g.append(p);
   });
