@@ -1227,7 +1227,17 @@ function apptsOn(day) {
   const next = addDays(day, 1);
   return S.planer.appts.filter(a => (S.cal.row === 'all' || a.row === S.cal.row) && a.s < next && a.e >= day);
 }
-const apptTitle = a => a.customer || a.work || (S.planer.cats.get(a.category)?.name ?? 'Termin');
+const apptTitle = a => a.customer || a.name || a.work || (S.planer.cats.get(a.category)?.name ?? 'Termin');
+const apptAddress = a => [a.street, a.city].map(x => (x || '').trim()).filter(Boolean).join(', ');
+// Pin-Link: öffnet die Adresse in Google Maps (auf dem Handy direkt in der Maps-App)
+function mapsLink(address, cls = 'pin') {
+  const link = el('a', cls);
+  link.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(address);
+  link.target = '_blank'; link.rel = 'noopener';
+  link.title = 'In Google Maps öffnen'; link.setAttribute('aria-label', 'Adresse in Google Maps öffnen: ' + address);
+  link.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>';
+  return link;
+}
 function timeText(a, day) {
   const first = sameDay(a.s, day), last = sameDay(a.e, day);
   if (first && last) return `${fmtTime(a.s)}–${fmtTime(a.e)}`;
@@ -1237,13 +1247,19 @@ function apptCard(a, day, showRow) {
   const b = btn('card', null, () => apptSheet(a));
   b.style.setProperty('--c', S.planer.cats.get(a.category)?.color ?? 'var(--line)');
   b.append(el('span', 'bar'));
-  const body = el('span', 'body'); body.append(el('span', 't', apptTitle(a)));
-  if (a.customer && a.work) body.append(el('span', 'w', a.work));
+  const title = apptTitle(a);
+  const body = el('span', 'body'); body.append(el('span', 't', title));
+  if (a.name && a.name !== title) body.append(el('span', 'w', a.name));
+  if (a.work && a.work !== title) body.append(el('span', 'w', a.work));
   const m = el('span', 'm'); m.append(el('span', null, timeText(a, day)));
   if (showRow) { const r = el('span'); const d = el('i', 'dot'); d.style.background = S.planer.rows.get(a.row).color; r.append(d, S.planer.rows.get(a.row).name); m.append(r); }
   if (!sameDay(a.s, a.e)) m.append(el('span', 'tag', `${dayShort.format(a.s)} – ${dayShort.format(a.e)}`));
   if (a.fixed) m.append(el('span', 'tag', 'fixiert'));
-  body.append(m); b.append(body); return b;
+  body.append(m); b.append(body);
+  const addr = apptAddress(a);
+  if (!addr) return b;
+  // Pin daneben (nicht im Knopf drin – ein Link in einem Knopf ist nicht erlaubt)
+  const row = el('div', 'appt-row'); row.append(b, mapsLink(addr)); return row;
 }
 function extraCard(kind, x, day) {
   const isA = kind === 'aemtli';
@@ -1262,7 +1278,11 @@ function extraCard(kind, x, day) {
 function apptSheet(a) {
   openSheet(apptTitle(a), s => {
     const dl = el('dl'); const add = (k, v) => { if (v == null || v === '') return; dl.append(el('dt', null, k)); const dd = el('dd'); if (v instanceof Node) dd.append(v); else dd.textContent = v; dl.append(dd); };
-    if (a.customer && a.work) add('Arbeit', a.work);
+    if (a.customer) add('Auftragsnr.', a.customer);
+    add('Name', a.name);
+    const addr = apptAddress(a);
+    if (addr) { const ad = el('span', 'addr'); ad.append(el('span', null, addr), mapsLink(addr, 'pin small')); add('Adresse', ad); }
+    add('Arbeit', a.work);
     const r = S.planer.rows.get(a.row); const rn = el('span'); const rd = el('i', 'dot'); rd.style.cssText = `margin-right:6px;background:${r.color}`; rn.append(rd, r.name); add('Zeile', rn);
     const cat = S.planer.cats.get(a.category); if (cat) { const cs = el('span'); const sw = el('i', 'swatch'); sw.style.background = cat.color; cs.append(sw, cat.name); add('Kategorie', cs); }
     add('Datum', sameDay(a.s, a.e) ? fmtDate(a.s) : `${fmtDate(a.s)} – ${fmtDate(a.e)}`);
