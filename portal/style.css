@@ -134,6 +134,10 @@ main { padding-top: 6px; display: grid; grid-template-columns: minmax(0, 1fr); g
 .card .body { padding: 9px 12px; display: grid; gap: 2px; min-width: 0; }
 .card .t { font-weight: 600; overflow-wrap: anywhere; }
 .card .w { overflow-wrap: anywhere; }
+.appt-row { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 6px; }
+.pin { display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: #D32F2F; text-decoration: none; min-height: 44px; }
+.pin.small { display: inline-grid; width: 40px; height: 40px; min-height: 0; flex: none; }
+.addr { display: flex; align-items: center; justify-content: space-between; gap: 10px; white-space: normal; }
 .card .m { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; color: var(--muted); }
 .card .m span { display: inline-flex; align-items: center; gap: 6px; }
 .card.done { background: var(--ok-bg); }
