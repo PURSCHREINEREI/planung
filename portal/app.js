@@ -1610,9 +1610,25 @@ function showReminder() {
    Start, Aktualisierung
    ===================================================================================== */
 let pollTimer = null;
+// Neue Portal-Version online? Dann Seite neu laden – sonst laufen Handys (v.a. die Startbildschirm-App)
+// tagelang mit dem alten Programm weiter. Nur wenn kein Dialog offen ist; pro Version höchstens ein Versuch.
+const MY_VERSION = document.querySelector('script[src^="app.js"]')?.getAttribute('src') || '';
+async function checkNewVersion() {
+  if (!MY_VERSION) return false;
+  try {
+    const r = await fetch('index.html?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return false;
+    const online = ((await r.text()).match(/app\.js\?v=\d+/) || [])[0];
+    if (!online || online === MY_VERSION) return false;
+    if (sessionStorage.getItem('pur-update-versuch') === online) return false;
+    sessionStorage.setItem('pur-update-versuch', online);
+    location.reload(); return true;
+  } catch (e) { return false; }
+}
 async function poll() {
   if (document.hidden || !S.me) return;
   if (sheetHost.children.length) return;  // nicht unter offenem Dialog neu zeichnen
+  if (await checkNewVersion()) return;
   try { await reload(); await loadPlaner(); render(); } catch (e) { /* offline – beim nächsten Mal */ }
 }
 
