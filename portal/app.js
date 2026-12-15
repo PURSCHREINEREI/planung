@@ -1228,11 +1228,19 @@ function apptsOn(day) {
   return S.planer.appts.filter(a => (S.cal.row === 'all' || a.row === S.cal.row) && a.s < next && a.e >= day);
 }
 const apptTitle = a => a.customer || a.name || a.work || (S.planer.cats.get(a.category)?.name ?? 'Termin');
-const apptAddress = a => [a.street, a.city].map(x => (x || '').trim()).filter(Boolean).join(', ');
+// Strasse/Ort kann auch einen fertigen Google-Maps-Link enthalten (z.B. https://maps.app.goo.gl/...)
+const asLink = x => { const v = (x || '').trim(); return /^https?:\/\/\S+$/i.test(v) ? v : null; };
+const apptAddress = a => [a.street, a.city].map(x => (x || '').trim()).filter(Boolean)
+  .map(x => asLink(x) ? 'Standort (Google-Link)' : x).join(', ');
+const apptMapUrl = a => {
+  const link = asLink(a.street) || asLink(a.city); if (link) return link;
+  const addr = [a.street, a.city].map(x => (x || '').trim()).filter(Boolean).join(', ');
+  return addr ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(addr) : null;
+};
 // Pin-Link: öffnet die Adresse in Google Maps (auf dem Handy direkt in der Maps-App)
-function mapsLink(address, cls = 'pin') {
+function mapsLink(address, url, cls = 'pin') {
   const link = el('a', cls);
-  link.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(address);
+  link.href = url;
   link.target = '_blank'; link.rel = 'noopener';
   link.title = 'In Google Maps öffnen'; link.setAttribute('aria-label', 'Adresse in Google Maps öffnen: ' + address);
   link.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>';
@@ -1257,9 +1265,10 @@ function apptCard(a, day, showRow) {
   if (a.fixed) m.append(el('span', 'tag', 'fixiert'));
   body.append(m); b.append(body);
   const addr = apptAddress(a);
-  if (!addr) return b;
+  const url = apptMapUrl(a);
+  if (!url) return b;
   // Pin daneben (nicht im Knopf drin – ein Link in einem Knopf ist nicht erlaubt)
-  const row = el('div', 'appt-row'); row.append(b, mapsLink(addr)); return row;
+  const row = el('div', 'appt-row'); row.append(b, mapsLink(addr, url)); return row;
 }
 function extraCard(kind, x, day) {
   const isA = kind === 'aemtli';
@@ -1281,7 +1290,8 @@ function apptSheet(a) {
     if (a.customer) add('Auftragsnr.', a.customer);
     add('Name', a.name);
     const addr = apptAddress(a);
-    if (addr) { const ad = el('span', 'addr'); ad.append(el('span', null, addr), mapsLink(addr, 'pin small')); add('Adresse', ad); }
+    const url = apptMapUrl(a);
+    if (url) { const ad = el('span', 'addr'); ad.append(el('span', null, addr), mapsLink(addr, url, 'pin small')); add('Adresse', ad); }
     add('Arbeit', a.work);
     const r = S.planer.rows.get(a.row); const rn = el('span'); const rd = el('i', 'dot'); rd.style.cssText = `margin-right:6px;background:${r.color}`; rn.append(rd, r.name); add('Zeile', rn);
     const cat = S.planer.cats.get(a.category); if (cat) { const cs = el('span'); const sw = el('i', 'swatch'); sw.style.background = cat.color; cs.append(sw, cat.name); add('Kategorie', cs); }
